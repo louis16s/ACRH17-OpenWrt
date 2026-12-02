@@ -9,23 +9,11 @@
 # --host 模式的私钥用 --ssh-key 指定：ssh 只自动尝试 id_rsa/id_ecdsa/id_ed25519 这几个
 # 默认名字，这台路由器的钥匙不在其中，钥匙不叫默认名时就得自己给。
 #
-# check 只读。fix 只做幂等、非破坏性的改动：把被 sysupgrade 重置的服务开关重新
-# 关掉、恢复 UA3F/mwan3 存在时不允许的 TurboACC 卸载、修回文件权限、把锐捷密码
-# 状态机里「值丢失」的两种状态补回去。两个默认关闭的开关用于会动到用户可见设置
-# 的修复：
-#   --fix-wifi   把 2.4G/5G 无线模式修回 HT20/VHT80
-#   --fix-auth   探测确认离线时执行一次 /usr/libexec/ruijie-auth reauth
-#
-# 无论哪种模式都不会改动 Wi-Fi 密码、LAN 地址、WAN 协议或 mwan3 自定义规则，
-# 也不会打印任何密码明文（掩码规则与 ruijie-password 一致）。
-#
-# 远程模式把这些环境变量带给路由器：ACRH17_DOCTOR_MODE、_FIX_WIFI、_FIX_AUTH、
-# _EXPECT_STAMP。ACRH17_DOCTOR_ROOT 只用于测试，把绝对路径换成临时根目录：
-#   ACRH17_DOCTOR_ROOT=/tmp/fixture PATH=/tmp/fakebin:$PATH sh scripts/acrh17-doctor.sh
+# check 只读。fix 恢复项目默认服务设置；--fix-wifi 可修正无线模式。
+# ACRH17_DOCTOR_ROOT 用于离线测试。
 
 MODE="${ACRH17_DOCTOR_MODE:-check}"
 FIX_WIFI="${ACRH17_DOCTOR_FIX_WIFI:-0}"
-FIX_AUTH="${ACRH17_DOCTOR_FIX_AUTH:-0}"
 EXPECT_STAMP="${ACRH17_DOCTOR_EXPECT_STAMP:-}"
 ROOT="${ACRH17_DOCTOR_ROOT:-}"
 HOST=''
@@ -41,7 +29,6 @@ usage() {
   --ssh-key 路径       远程模式用的私钥；ssh 只会自动尝试 id_rsa/id_ecdsa/id_ed25519
   --expect-stamp 值    期望的固件版本戳（YYYYMMDD-HHMM），不匹配时报错
   --fix-wifi           把 2.4G/5G 无线模式修回 HT20/VHT80
-  --fix-auth           探测确认离线时执行一次 reauth
   -h, --help           显示本帮助
 EOF
 }
@@ -58,14 +45,13 @@ while [ $# -gt 0 ]; do
 		--expect-stamp) EXPECT_STAMP="${1:-}"; [ $# -gt 0 ] && shift ;;
 		--expect-stamp=*) EXPECT_STAMP="${arg#--expect-stamp=}" ;;
 		--fix-wifi) FIX_WIFI=1 ;;
-		--fix-auth) FIX_AUTH=1 ;;
 		-h|--help) usage; exit 0 ;;
 		*) usage >&2; exit 2 ;;
 	esac
 done
 
 # 这个值原样嵌进 ssh 的远程命令串，单引号会破坏引号配对，把剩余部分变成路由器上
-# 的又一条命令。MODE/FIX_WIFI/FIX_AUTH 都出自固定取值，只有 --expect-stamp 是自由文本。
+case "$MODE:$FIX_WIFI" in check:0|check:1|fix:0|fix:1) ;; *) exit 2 ;; esac
 case "${EXPECT_STAMP}" in
 	*"'"*) echo '参数里不能有单引号。' >&2; exit 2;;
 esac
@@ -80,7 +66,7 @@ if [ -n "$HOST" ]; then
 	set --
 	[ -z "$SSH_KEY" ] || set -- -i "$SSH_KEY" -o IdentitiesOnly=yes
 	exec ssh -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new "$@" "$HOST" \
-		"ACRH17_DOCTOR_MODE=${MODE} ACRH17_DOCTOR_FIX_WIFI=${FIX_WIFI} ACRH17_DOCTOR_FIX_AUTH=${FIX_AUTH} ACRH17_DOCTOR_EXPECT_STAMP='${EXPECT_STAMP}' sh -s" < "$0"
+		"ACRH17_DOCTOR_MODE=${MODE} ACRH17_DOCTOR_FIX_WIFI=${FIX_WIFI} ACRH17_DOCTOR_EXPECT_STAMP='${EXPECT_STAMP}' sh -s" < "$0"
 fi
 
 if [ ! -f "${ROOT}/etc/openwrt_release" ]; then
@@ -133,10 +119,6 @@ svc_enabled() {
 	return 1
 }
 
-svc_running() { # 用 init 脚本自己的 running 判断，和 LuCI 页面一致
-	"${ROOT}/etc/init.d/$1" running >/dev/null 2>&1
-}
-
 # busybox 镜像不保证带 pgrep，所以按 ps 的完整命令行匹配。调用方把模式写成
 # [/]usr/bin/xxx 这种形式（首字符加方括号），这样模式本身不会匹配到自己。
 # shellcheck disable=SC2009
@@ -144,7 +126,6 @@ cmd_running() {
 	ps w 2>/dev/null | grep -v grep | grep -q "$1"
 }
 
-# 与 ruijie-password 的 mask 保持同一套规则：非 ASCII 值只报字节数，纯 ASCII 值报
 # 位数和末两位。字节数用 wc -c，字符数用 ${#1} 在多字节 ctype 下会与实际单位不符。
 mask() {
 	[ -n "$1" ] || { printf '(未设置)'; return; }
@@ -170,27 +151,6 @@ pkg_installed() {
 	load_pkgs
 	[ -n "$PKG_CACHE" ] || return 1
 	printf '%s\n' "$PKG_CACHE" | grep -qx "$1"
-}
-
-# 权限读数：busybox 不一定把 stat 编进来，而 GNU 的 `stat -c` 与 BSD 的 `stat -f`
-# 语法互不兼容，真机上两条都失败——权限检查会整段静默（case 的空分支），看起来像
-# 通过了。`ls -l` 在三种实现里第一字段都是同一个符号串，从它换算出八进制。
-file_mode() {
-	# 这里只读脚本自己写死的几个路径，不枚举目录，SC2012 的顾虑不适用。
-	# shellcheck disable=SC2012
-	LC_ALL=C ls -ld "$1" 2>/dev/null | awk '{
-		p = substr($1, 2)
-		if (length(p) < 9) exit
-		n = 0
-		for (i = 1; i <= 9; i += 3) {
-			v = 0
-			if (substr(p, i, 1) != "-") v += 4
-			if (substr(p, i + 1, 1) != "-") v += 2
-			if (substr(p, i + 2, 1) != "-") v += 1
-			n = n * 10 + v
-		}
-		print n
-	}'
 }
 
 # check_sysctl <key> <expected> <file-under-/etc/sysctl.d>
@@ -385,24 +345,6 @@ group_services() {
 		fi
 	done
 
-	# 锐捷认证服务：这个包按设计没有编进固件（校园网由电脑浏览器直接登录），
-	# 所以先看装没装；没装就跳过，装了才按「配置里打开才要求自启」判定。
-	if [ ! -x "${ROOT}/usr/libexec/ruijie-auth" ]; then
-		info '锐捷认证没有安装（电脑浏览器直接登录），跳过服务检查'
-	elif [ "$(uget ruijie.main.enabled)" = 1 ]; then
-		if svc_running ruijie-auth || cmd_running '[/]usr/libexec/ruijie-auth daemon'; then
-			ok '锐捷认证服务在运行'
-		else
-			trouble '锐捷认证已在配置里启用，但服务没在运行' \
-				"${ROOT}/etc/init.d/ruijie-auth enable && ${ROOT}/etc/init.d/ruijie-auth start"
-		fi
-		if ! svc_enabled ruijie-auth; then
-			trouble '锐捷认证服务不会开机自启' "${ROOT}/etc/init.d/ruijie-auth enable"
-		fi
-	else
-		info '锐捷认证在配置里是关闭的（ruijie.main.enabled=0）'
-	fi
-
 	# mwan3 的 service_running() 只看 /var/run/mwan3 目录在不在，重复安装或异常
 	# 退出会留下这个过期目录，导致 LuCI 与 mwan3 status 都显示成「在运行」。
 	# 这里 09-15 之前用的是 rmdir，而它一次也没成功过：真实的残留目录里必然有
@@ -482,32 +424,15 @@ group_network() {
 		fi
 	fi
 
-	case "$(uget network.lan.ip6assign)" in
-		0) ok 'LAN 不发 IPv6（ip6assign=0）' ;;
-		'') warn 'network.lan.ip6assign 没设置（老配置的默认值会对 LAN 下发 IPv6 前缀）' ;;
-		*) trouble "network.lan.ip6assign=$(uget network.lan.ip6assign)，镜像按纯 IPv4 设计" \
-			'uci -q set network.lan.ip6assign=0 && uci -q commit network' ;;
-	esac
-	if uci -q show network.wan6 >/dev/null 2>&1; then
-		wan6_proto="$(uget network.wan6.proto)"
-		wan6_auto="$(uget network.wan6.auto)"
-		if [ "$wan6_proto" = none ] && [ "$wan6_auto" = 0 ]; then
-			ok 'wan6 已停用（proto=none, auto=0）'
-		else
-			trouble "wan6 还在跑（proto=${wan6_proto:-未设}, auto=${wan6_auto:-未设}）" \
-				'uci -q set network.wan6.proto=none && uci -q set network.wan6.auto=0 && uci -q commit network'
-		fi
+	# IPv6 may be intentionally disabled on a site without prefix delegation.
+	if [ "$(uget network.wan6.proto)" = dhcpv6 ]; then
+		prefix="$(ubus call network.interface.wan6 status 2>/dev/null |
+			jsonfilter -e '@["ipv6-prefix"][0].address' 2>/dev/null)"
+		info "WAN6 委派前缀：${prefix:-未取得}"
 	else
-		info '配置里没有 wan6 段'
+		info 'WAN6 未配置为 DHCPv6'
 	fi
 
-	fw_disable_v6="$(uget firewall.@defaults[0].disable_ipv6)"
-	if [ "$fw_disable_v6" = 1 ]; then
-		ok '防火墙禁用 IPv6'
-	else
-		trouble "firewall.@defaults[0].disable_ipv6=${fw_disable_v6:-未设}" \
-			"uci -q set firewall.@defaults[0].disable_ipv6=1 && uci -q commit firewall && ${ROOT}/etc/init.d/firewall reload"
-	fi
 	for key in flow_offloading flow_offloading_hw; do
 		value="$(uget "firewall.@defaults[0].${key}")"
 		if [ "$value" = 0 ]; then
@@ -547,8 +472,7 @@ group_network() {
 	fi
 
 	# 校园 WAN：能不能上网取决于校园网，这里只报告，不算失败。
-	wan="$(uget ruijie.main.wan_interface)"
-	[ -n "$wan" ] || wan=wan
+	wan=wan
 	if command -v ubus >/dev/null 2>&1; then
 		wan_json="$(ubus call "network.interface.${wan}" status 2>/dev/null)"
 		wan_up="$(printf '%s' "$wan_json" | jsonfilter -e '@.up' 2>/dev/null)"
@@ -634,7 +558,7 @@ group_network() {
 	fi
 
 	# sysctl 来自 /etc/sysctl.d，重启后由 sysctl 服务重新应用，这里同时核对文件与运行值。
-	for file in 90-acrh17-bbr.conf 91-acrh17-ipv6-off.conf; do
+	for file in 90-acrh17-bbr.conf; do
 		if [ -f "${ROOT}/etc/sysctl.d/$file" ]; then
 			ok "sysctl 文件 ${file} 在"
 		else
@@ -643,7 +567,6 @@ group_network() {
 	done
 	check_sysctl net.ipv4.tcp_congestion_control bbr 90-acrh17-bbr.conf
 	check_sysctl net.core.default_qdisc fq 90-acrh17-bbr.conf
-	check_sysctl net.ipv6.conf.all.disable_ipv6 1 91-acrh17-ipv6-off.conf
 
 	if grep -q '/dev/zram0' "${ROOT}/proc/swaps" 2>/dev/null; then
 		zram_kb="$(awk '/\/dev\/zram0/ {print $3}' "${ROOT}/proc/swaps" 2>/dev/null)"
@@ -775,134 +698,6 @@ group_wireless() {
 	fi
 }
 
-# ---------------------------------------------------------------- 锐捷认证
-
-group_ruijie() {
-	section '锐捷认证'
-
-	# 这个包不再编进固件：校园网由每台电脑的浏览器直接登录，路由器侧不持有
-	# 凭据也没有会话要维持。没装就没东西可查——否则「按设计没装」会被报成
-	# 一条 FAIL，而 FAIL 是留给真故障的。
-	if [ ! -x "${ROOT}/usr/libexec/ruijie-auth" ]; then
-		info '锐捷认证没有安装：路由器侧不做认证，由电脑浏览器直接登录'
-		return
-	fi
-
-	cfg="${ROOT}/etc/config/ruijie"
-	if [ ! -f "$cfg" ]; then
-		fail '没有 /etc/config/ruijie（锐捷认证没有安装或配置被重置）'
-		return
-	fi
-	mode="$(file_mode "$cfg")"
-	case "$mode" in
-		600) ok '/etc/config/ruijie 权限 0600' ;;
-		'') warn '读不到 /etc/config/ruijie 的权限' ;;
-		*) trouble "/etc/config/ruijie 权限是 ${mode}，凭据文件应为 0600" "chmod 600 ${cfg}" ;;
-	esac
-	for prog in ruijie-auth ruijie-password ruijie-refresh-query; do
-		path="${ROOT}/usr/libexec/$prog"
-		[ -f "$path" ] || { fail "缺少 /usr/libexec/${prog}"; continue; }
-		pmode="$(file_mode "$path")"
-		case "$pmode" in
-			755) ok "${prog} 权限 0755" ;;
-			'') ;;
-			*) trouble "/usr/libexec/${prog} 权限是 ${pmode}，应为 0755" "chmod 755 ${path}" ;;
-		esac
-	done
-
-	# 没配置不等于配置错了。三个空字段各报一条 WARN 会把真正的故障淹掉，所以
-	# 合并成一条，并且下面跟密码、门户有关的判断都按「尚未配置」处理。
-	unset_keys=''
-	for key in username server query_string; do
-		[ -n "$(uget "ruijie.main.${key}")" ] || unset_keys="${unset_keys} ${key}"
-	done
-	if [ -n "$unset_keys" ]; then
-		info "锐捷认证还没配置（缺${unset_keys}），下面按「尚未配置」处理"
-	else
-		ok 'ruijie.main 的 username/server/query_string 都已配置'
-	fi
-	if [ "$(uget ruijie.main.auto_reconnect)" = 1 ]; then
-		ok '断线自动重连已打开'
-	else
-		info '断线自动重连是关的（auto_reconnect≠1）'
-	fi
-
-	# 密码状态机：payload 是当前密码，prev 是上一次的，original 是第一次改密码前
-	# 存下的锚点。payload 空而锚点/回退点还在，说明「值丢失」——回退点和锚点是这个
-	# 状态机唯一还记得的凭据，补回去不会覆盖任何还能用的密码。
-	payload="$(uget ruijie.main.password_payload)"
-	prev="$(uget ruijie.main.password_prev)"
-	if uci -q get ruijie.main.password_original >/dev/null 2>&1; then
-		original="$(uget ruijie.main.password_original)"
-		has_original=1
-	else
-		original=''
-		has_original=0
-	fi
-	info "当前密码 $(mask "$payload")｜回退点 $(mask "$prev")｜锚点 $(mask "$original")"
-	# 找回顺序：先用回退点（它是最近一次被成功用过、又被换下来的值），没有回退点
-	# 才用最初的锚点。两个值都留在各自的选项里，选错了可以再换回去。
-	# $(uci -q get ...) 要在 eval 时才展开，所以这两条修复命令保持单引号。
-	# shellcheck disable=SC2016
-	restore_from_prev='uci -q set ruijie.main.password_payload="$(uci -q get ruijie.main.password_prev)" && uci -q commit ruijie'
-	# shellcheck disable=SC2016
-	restore_from_original='uci -q set ruijie.main.password_payload="$(uci -q get ruijie.main.password_original)" && uci -q commit ruijie'
-	if [ -z "$payload" ] && [ -n "$prev" ]; then
-		trouble 'password_payload 是空的，但回退点还在（设置被写丢了，用回退点补回）' "$restore_from_prev"
-	elif [ -z "$payload" ] && [ "$has_original" = 1 ] && [ -n "$original" ]; then
-		trouble 'password_payload 是空的，但最初的密码锚点还在（设置被写丢了，用锚点补回）' "$restore_from_original"
-	elif [ -z "$payload" ] && [ -n "$unset_keys" ]; then
-		info '还没有锐捷密码（服务尚未配置，属正常）'
-	elif [ -z "$payload" ]; then
-		warn '还没有可用的锐捷密码（payload 与回退点都是空的）'
-	elif [ -n "$prev" ]; then
-		ok '当前密码可用，且有一个回退点'
-	else
-		ok '当前密码可用（没有回退点）'
-	fi
-
-	state="${ROOT}/tmp/ruijie-auth.state"
-	if [ -f "$state" ]; then
-		info "最近状态: $(tr '\n' ' ' < "$state")"
-	else
-		info '没有 /tmp/ruijie-auth.state（服务还没写过结果）'
-	fi
-	last="${ROOT}/tmp/ruijie-auth.last"
-	if [ -f "$last" ]; then
-		# 这是「上一次请求」的结论，不是当前密码的判定：没送到门户的尝试也会写进来。
-		info "最近一次请求: $(tr '\n' ' ' < "$last" | cut -c1-160)"
-	fi
-
-	# 门户探测：只读，最多等十几秒。探测结果与状态文件不一致时，说明页面上的状态
-	# 是旧的，不是网络真的掉了。
-	if [ -x "${ROOT}/usr/libexec/ruijie-auth" ]; then
-		probe="$( "${ROOT}/usr/libexec/ruijie-auth" status 2>/dev/null )"
-		state_value="$(sed -n 's/^auth_state=//p' "$state" 2>/dev/null)"
-		case "$probe" in
-			online)
-				if [ "$state_value" = online ] || [ -z "$state_value" ]; then
-					ok '门户探测: 已联网'
-				else
-					warn "门户探测: 已联网，但状态文件写的是 ${state_value}（页面状态是旧的，链路本身可用）"
-				fi
-				;;
-			offline)
-				if [ "$FIX_AUTH" = 1 ] && [ "$(uget ruijie.main.enabled)" = 1 ]; then
-					info '探测不可达，按 --fix-auth 执行一次重新认证'
-					if "${ROOT}/usr/libexec/ruijie-auth" reauth >/dev/null 2>&1; then
-						fixed '已执行一次重新认证'
-					else
-						warn '重新认证没有成功（门户拒绝或网络不通，见 /tmp/ruijie-auth.last）'
-					fi
-				else
-					warn '门户探测: 不可达（校园网可能没接或已下线；要自动重认证加 --fix-auth）'
-				fi
-				;;
-			*) info "门户探测没有明确结论: ${probe:-无输出}" ;;
-		esac
-	fi
-}
-
 # ---------------------------------------------------------------- 软件包与 USB
 
 group_packages() {
@@ -974,11 +769,11 @@ uuplugin luci-i18n-base-zh-cn kmod-nft-queue kmod-nft-tproxy'
 	done
 
 	cmds="$(uci show luci 2>/dev/null | grep -c '^luci\.@command\[')"
-	if [ "$cmds" -ge 7 ]; then
+	if [ "$cmds" -ge 5 ]; then
 		ok "自定义命令 ${cmds} 条"
 	else
 		# 90-acrh17 只在全新安装时写这些命令；保留配置升级后它们可能不存在。
-		warn "自定义命令只有 ${cmds} 条（全新安装是 7 条；升级保留的配置不会补）"
+		warn "自定义命令只有 ${cmds} 条（全新安装是 5 条；升级保留的配置不会补）"
 	fi
 	media="$(uget luci.main.mediaurlbase)"
 	[ -n "$media" ] && info "LuCI 主题 ${media}"
@@ -993,7 +788,7 @@ group_logs() {
 		return
 	fi
 	logs="$(logread 2>/dev/null | tail -n 200)"
-	for tag in ruijie-auth ruijie-password turboacc; do
+	for tag in turboacc; do
 		lines="$(printf '%s' "$logs" | grep "$tag" | tail -n 3)"
 		if [ -n "$lines" ]; then
 			printf '%s\n' "$lines" | while IFS= read -r line; do info "${line}"; done
@@ -1015,8 +810,7 @@ printf '========== ACRH17 刷机后检测（%s）==========\n' "$MODE"
 printf '时间 %s' "$(date '+%Y-%m-%d %H:%M:%S')"
 [ -n "$EXPECT_STAMP" ] && printf '｜期望固件戳 %s' "$EXPECT_STAMP"
 printf '\n'
-[ "$FIX_WIFI" = 1 ] && printf '（本次会重设无线信道）\n'
-[ "$FIX_AUTH" = 1 ] && printf '（本次会在探测不可达时重新认证）\n'
+[ "$FIX_WIFI" = 1 ] && printf '（本次会修正无线模式）\n'
 
 group_platform
 group_upgrade
@@ -1024,7 +818,6 @@ group_services
 group_network
 group_ua3f
 group_wireless
-group_ruijie
 group_packages
 group_logs
 

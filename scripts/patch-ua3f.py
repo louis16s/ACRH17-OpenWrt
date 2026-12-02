@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal build-only fixes for the pinned upstream UA3F v3.6.0 recipe."""
+"""Minimal build-only fixes for the pinned upstream UA3F v3.7.0 recipe."""
 from pathlib import Path
 import sys
 p = Path(sys.argv[1])

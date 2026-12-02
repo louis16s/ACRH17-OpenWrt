@@ -1,0 +1,22 @@
+#!/bin/sh
+# Migrate the exact IPv6 settings shipped by earlier images. A fresh install
+# keeps the upstream board configuration. Custom uplink settings stay intact.
+[ "$(uci -q get network.wan6.proto)" = none ] &&
+[ "$(uci -q get network.wan6.auto)" = 0 ] &&
+[ "$(uci -q get network.lan.ip6assign)" = 0 ] &&
+[ "$(uci -q get 'firewall.@defaults[0].disable_ipv6')" = 1 ] &&
+[ "$(uci -q get dhcp.lan.ra)" = disabled ] &&
+[ "$(uci -q get dhcp.lan.dhcpv6)" = disabled ] &&
+[ "$(uci -q get dhcp.lan.ndp)" = disabled ] &&
+[ "$(uci -q get dhcp.lan.ra_flags)" = none ] || exit 0
+
+uci -q set network.wan6.auto=1 &&
+uci -q set network.lan.ip6assign=60 &&
+uci -q delete 'firewall.@defaults[0].disable_ipv6' &&
+uci -q set dhcp.lan.ra=server &&
+uci -q set dhcp.lan.dhcpv6=server &&
+uci -q delete dhcp.lan.ra_flags &&
+uci -q set network.wan6.proto=dhcpv6 &&
+uci -q commit dhcp &&
+uci -q commit firewall &&
+uci -q commit network
