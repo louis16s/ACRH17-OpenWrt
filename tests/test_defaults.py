@@ -36,6 +36,13 @@ class DefaultsTests(unittest.TestCase):
         self.assertIn('[ "${#assets[@]}" -eq 2 ]', build)
         self.assertIn('mwan3 多 WAN 支持，服务默认关闭', (ROOT / 'README.md').read_text())
 
+
+    def test_immortal_defaults_use_only_the_mbedtls_provider(self):
+        config = (ROOT / 'configs/acrh17.config').read_text()
+        self.assertIn('# CONFIG_PACKAGE_libustream-openssl is not set', config)
+        prepare = (ROOT / 'scripts/prepare.sh').read_text()
+        self.assertIn(' *immortalwrt*) python3 "$PROJECT/scripts/patch-immortal-ssl-default.py" include/target.mk ;;', prepare)
+
     def test_smartdns_is_enabled_on_ipv4_only_listener(self):
         text = (ROOT / 'files/etc/uci-defaults/90-acrh17').read_text()
         self.assertIn("uci -q set smartdns.@smartdns[0].enabled='1'", text)
