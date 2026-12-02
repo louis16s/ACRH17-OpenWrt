@@ -1,8 +1,6 @@
 name: Test UA3F dual WAN routing
 on:
   workflow_dispatch:
-  push:
-    branches: ['codex/audit-20260912']
   workflow_call:
 permissions:
   contents: read

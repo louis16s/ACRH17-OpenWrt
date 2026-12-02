@@ -10,7 +10,6 @@ import hashlib
 import os
 import re
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -68,15 +67,6 @@ UCI = {
     # netstat 里看到 0.0.0.0:6053 不等于局域网能查。
     'smartdns.@smartdns[0].bind_device': '1',
     'smartdns.@smartdns[0].bind_device_name': 'lo',
-    'ruijie.main.enabled': '1',
-    'ruijie.main.username': '2021123456',
-    'ruijie.main.server': 'http://172.16.0.1',
-    'ruijie.main.query_string': 'wlanuserip=10.0.0.2&wlanacname=SCAU',
-    'ruijie.main.password_payload': 'CURRENT-PW',
-    'ruijie.main.password_prev': '',
-    'ruijie.main.password_original': 'SHIPPED-PW',
-    'ruijie.main.auto_reconnect': '1',
-    'ruijie.main.wan_interface': 'wan',
     'wireless.radio0': 'wifi-device',
     'wireless.radio0.band': '2g',
     'wireless.radio0.channel': '6',
@@ -99,23 +89,23 @@ UCI = {
     'wireless.default_radio1.key': 'campus-wifi-key',
     'system.@system[0].hostname': 'DESKTOP-ACRH17',
     'system.@system[0].timezone': 'CST-8',
-    'luci.main.mediaurlbase': '/luci-static/argon',
+    'luci.main.mediaurlbase': '/luci-static/footstrap',
 }
-for _index, _name in enumerate(('重新认证锐捷', '刷新锐捷认证参数', '重启 UA3F',
+for _index, _name in enumerate(('重启 UA3F',
                                 '重拨 USB WAN', '重启打印服务', '查看 USB 设备',
                                 '查看 USB 网络驱动状态')):
     UCI[f'luci.@command[{_index}].name'] = _name
 
 ENABLED_SERVICES = ('watchcat', 'ddns', 'mwan3', 'smartdns', 'ua3f', 'irqbalance',
-                    'turboacc', 'ruijie-auth', 'dnsmasq', 'zram', 'firewall')
+                    'turboacc', 'dnsmasq', 'zram', 'firewall')
 # 健康夹具里「已启用」的服务：其余 init 脚本存在但没有 rc.d 链接。
-RUNNING_LINKS = {'smartdns', 'ua3f', 'irqbalance', 'turboacc', 'ruijie-auth'}
+RUNNING_LINKS = {'smartdns', 'ua3f', 'irqbalance', 'turboacc'}
 
 PACKAGES = """ua3f - 2024.11
 luci-app-turboacc - 1.0
 smartdns - 1.2024
 luci-app-smartdns - 1.0
-luci-theme-argon - 2.3
+luci-theme-footstrap - 0.14.17
 luci-app-commands - 1.0
 watchcat - 5
 luci-app-watchcat - 5
@@ -134,8 +124,9 @@ zram-swap - 34
 irqbalance - 1.9
 curl - 8.10
 jsonfilter - 2024
+libubus-lua - 2024
 luci-compat - 1.0
-ruijie-auth - 1.1.0
+uuplugin - 14.10.6
 luci-i18n-base-zh-cn - 1.0
 kmod-nft-queue - 6.6.151
 kmod-nft-tproxy - 6.6.151
@@ -156,7 +147,6 @@ ip6tables-zz-legacy - 1.8.10
 
 PROCESSES = """/usr/bin/ua3f /etc/ua3f/config.yaml
 /usr/sbin/dnsmasq -C /var/etc/dnsmasq.conf
-/usr/libexec/ruijie-auth daemon
 """
 
 # 真机上 SmartDNS 的监听地址是通配的：bind_device 用 SO_BINDTODEVICE 限入口设备，
@@ -172,7 +162,7 @@ IWINFO_INFO = ('wlanX     ESSID: "ACRH17-X"\n'
                '          Center Channel 1: %s (2.437 GHz)\n')
 DF = "Filesystem     1K-blocks    Used Available Use% Mounted on\n/dev/root          10240    2048      8192  20% /overlay\n"
 NFT_RULES = "meta mark & 0xffff == 7894 tproxy to :7895\n"
-LOGREAD = "Mon Sep 15 09:00:00 2026 user.info ruijie-auth: login rc=0\n"
+LOGREAD = 'user.info turboacc: ready\n'
 
 
 class Fixture:
@@ -186,7 +176,6 @@ class Fixture:
         self.uci_log = self.base / 'uci.log'
         self.init_log = self.base / 'init.log'
         self.running = self.base / 'running'
-        self.status_file = self.base / 'ruijie-status.txt'
         self.uci = dict(UCI)
         self.packages = PACKAGES
         self.processes = PROCESSES
@@ -216,18 +205,12 @@ class Fixture:
         self.write('proc/sys/net/core/default_qdisc', 'fq\n')
         self.write('proc/sys/net/ipv6/conf/all/disable_ipv6', '1\n')
         self.write('etc/shadow', 'root:$1$abcdefgh$0123456789abcdef:19000:0:99999:7:::\n', 0o600)
-        self.write('etc/config/ruijie', 'config main \'main\'\n\toption enabled \'1\'\n', 0o600)
         self.write('etc/config/mwan3', 'config globals \'globals\'\n', 0o644)
         self.write('etc/sysctl.d/90-acrh17-bbr.conf', 'net.ipv4.tcp_congestion_control=bbr\n')
-        self.write('etc/sysctl.d/91-acrh17-ipv6-off.conf',
-                   'net.ipv6.conf.all.disable_ipv6=1\n')
         keep = (ROOT / 'files/lib/upgrade/keep.d/acrh17').read_text(encoding='utf-8')
         self.write('lib/upgrade/keep.d/acrh17', keep)
         self.write('opt/p910nd_drivers/foo.drv', 'blob\n')
         self.write('opt/p910nd_drivers/bar.drv', 'blob\n')
-        self.write('tmp/ruijie-auth.state',
-                   'auth_state=online\nlast_result=success\n'
-                   'last_time=2026-09-15 09:00:00\nlast_summary=login: portal reported success\n')
         self.write('var/log/ua3f/ua3f.log', 'timeout\n')
         for service in ENABLED_SERVICES:
             self.write(f'etc/init.d/{service}', self.init_script(service), 0o755)
@@ -235,12 +218,10 @@ class Fixture:
         for service in sorted(RUNNING_LINKS):
             (self.root / 'etc/rc.d' / f'S95{service}').symlink_to(
                 self.root / 'etc/init.d' / service)
-        for program in ('ruijie-auth', 'ruijie-password', 'ruijie-refresh-query',
-                        'acrh17-usbwan-redial', 'acrh17-usb-net-status'):
-            self.write(f'usr/libexec/{program}', self.program_script(program), 0o755)
+        for program in ('acrh17-usbwan-redial', 'acrh17-usb-net-status'):
+            self.write(f'usr/libexec/{program}', "#!/bin/sh\nexit 0\n", 0o755)
         self.write('overlay/.keep', '')
-        self.running.write_text('ua3f\nsmartdns\nirqbalance\nturboacc\nruijie-auth\n')
-        self.status_file.write_text('online\n')
+        self.running.write_text('ua3f\nsmartdns\nirqbalance\nturboacc\n')
         self.save_uci()
         self.install_commands()
 
@@ -257,16 +238,6 @@ class Fixture:
                 f'  running) grep -qx "$name" {self.running} 2>/dev/null && exit 0 || exit 1 ;;\n'
                 f'  enable) ln -sf "$0" {self.root}/etc/rc.d/S95$name ;;\n'
                 f'  disable) rm -f {self.root}/etc/rc.d/S95$name ;;\n'
-                'esac\n'
-                'exit 0\n')
-
-    def program_script(self, name):
-        if name != 'ruijie-auth':
-            return '#!/bin/sh\nexit 0\n'
-        return ('#!/bin/sh\n'
-                'case "$1" in\n'
-                f'  status) cat {self.status_file} ;;\n'
-                '  reauth) exit 0 ;;\n'
                 'esac\n'
                 'exit 0\n')
 
@@ -439,10 +410,7 @@ class DoctorTestCase(unittest.TestCase):
         f.uci['turboacc.config.sw_flow'] = '1'
         f.uci['turboacc.config.hw_flow'] = '1'
         f.uci['ua3f.main.l3_rewrite_ttl_value'] = '128'
-        f.uci['ruijie.main.password_payload'] = ''
-        f.uci['ruijie.main.password_prev'] = 'ROLLBACK-PW'
         f.save_uci()
-        (f.root / 'etc/config/ruijie').chmod(0o644)
 
 
 class DetectionTests(DoctorTestCase):
@@ -467,8 +435,7 @@ class DetectionTests(DoctorTestCase):
         out = self.fixture.run().stdout
         for fragment in ('watchcat 被重新启用了', 'ddns 被重新启用了',
                          '过期的 /var/run/mwan3', 'turboacc sw_flow=1',
-                         'L3 重写不是 TTL 64', '/etc/config/ruijie 权限是 644',
-                         'password_payload 是空的，但回退点还在'):
+                         'L3 重写不是 TTL 64'):
             self.assertIn(fragment, out)
 
     def test_expected_stamp_mismatch_fails(self):
@@ -505,13 +472,6 @@ class DetectionTests(DoctorTestCase):
             self.assertEqual(self.fixture.uci_now()['wireless.radio1.channel'], '36')
             self.assertNotIn('实测选台', out)
 
-    def test_stale_auth_state_is_reported_not_forced(self):
-        # 门户探测说 online，状态文件说 failed：页面显示是旧的，不该因此重新认证。
-        self.fixture.write('tmp/ruijie-auth.state', 'auth_state=failed\nlast_result=failure\n')
-        out = self.fixture.run().stdout
-        self.assertIn('门户探测: 已联网，但状态文件写的是 failed', out)
-        self.assertNotIn('[FIX ]', out)
-
     def test_loopback_binding_comes_from_uci_not_the_listen_address(self):
         # 真机上端口听在通配地址上而配置是对的（SO_BINDTODEVICE 不体现在地址里），
         # 按监听地址判会把这份正确的配置报成「没绑回环」。
@@ -524,34 +484,12 @@ class DetectionTests(DoctorTestCase):
         out = self.fixture.run().stdout
         self.assertIn('SmartDNS 没绑回环', out)
 
-    def test_permissions_are_read_when_stat_is_unusable(self):
-        # busybox 不一定编进 stat，GNU 的 -c 与 BSD 的 -f 又互不兼容；真机上两条都
-        # 失败，权限检查整段静默地「通过」了。读数不能靠 stat。
-        self.fixture.command('stat', '#!/bin/sh\nexit 1\n')
-        out = self.fixture.run().stdout
-        self.assertIn('/etc/config/ruijie 权限 0600', out)
-        self.assertIn('ruijie-auth 权限 0755', out)
-
     def test_running_channel_is_parsed_from_iwinfo(self):
         # 信道在 Mode 行的中间，不是行首；iwinfo 的续行也不该被当成网卡名。
         out = self.fixture.run().stdout
         self.assertIn('运行态 wlan0 信道 36', out)
         self.assertIn('运行态 wlan1 信道 6', out)
         self.assertNotIn('运行态 Mode:', out)
-
-    def test_unconfigured_ruijie_is_reported_without_noise(self):
-        # 没配置不是故障：三个空字段不该各报一条 WARN 把真故障淹掉。
-        for key in ('username', 'server', 'query_string', 'password_payload',
-                    'password_original'):
-            self.fixture.uci[f'ruijie.main.{key}'] = ''
-        self.fixture.save_uci()
-        out = self.fixture.run().stdout
-        self.assertIn('锐捷认证还没配置', out)
-        self.assertIn('还没有锐捷密码（服务尚未配置，属正常）', out)
-        for key in ('username', 'server', 'query_string'):
-            self.assertNotIn(f'ruijie.main.{key} 是空的', out)
-        self.assertNotIn('还没有可用的锐捷密码', out)
-
 
 class RepairTests(DoctorTestCase):
     def test_fix_repairs_and_leaves_a_clean_second_run(self):
@@ -562,9 +500,6 @@ class RepairTests(DoctorTestCase):
         self.assertEqual(state['turboacc.config.sw_flow'], '0')
         self.assertEqual(state['turboacc.config.hw_flow'], '0')
         self.assertEqual(state['ua3f.main.l3_rewrite_ttl_value'], '64')
-        self.assertEqual(state['ruijie.main.password_payload'], 'ROLLBACK-PW')
-        self.assertEqual(stat.S_IMODE((self.fixture.root / 'etc/config/ruijie').stat().st_mode),
-                         0o600)
         self.assertFalse((self.fixture.root / 'var/run/mwan3').exists())
         calls = self.fixture.init_calls()
         self.assertIn('watchcat disable', calls)
@@ -588,31 +523,10 @@ class RepairTests(DoctorTestCase):
                             service)
         self.assertEqual(self.fixture.run().returncode, 0)
 
-    def test_original_anchor_is_used_when_there_is_no_rollback_point(self):
-        self.fixture.uci['ruijie.main.password_payload'] = ''
-        self.fixture.uci['ruijie.main.password_prev'] = ''
-        self.fixture.save_uci()
-        result = self.fixture.run(mode='fix')
-        self.assertIn('用锚点补回', result.stdout)
-        self.assertEqual(self.fixture.uci_now()['ruijie.main.password_payload'],
-                         'SHIPPED-PW')
-
     def test_secrets_are_never_printed(self):
         for mode in ('check', 'fix'):
             out = self.fixture.run(mode=mode).stdout
-            self.assertNotIn('CURRENT-PW', out)
-            self.assertNotIn('SHIPPED-PW', out)
-            self.assertNotIn('ROLLBACK-PW', out)
             self.assertNotIn('campus-wifi-key', out)
-
-    def test_offline_portal_reauths_only_with_the_flag(self):
-        self.fixture.status_file.write_text('offline\n')
-        out = self.fixture.run().stdout
-        self.assertIn('门户探测: 不可达', out)
-        self.assertNotIn('[FIX ]', out)
-        out = self.fixture.run('--fix-auth').stdout
-        self.assertIn('已执行一次重新认证', out)
-
 
 class RemoteModeTests(unittest.TestCase):
     """--host 把脚本经 ssh 送过去跑；这条路径不走假根目录，走的是 ssh 本身。"""
@@ -667,12 +581,11 @@ class RemoteModeTests(unittest.TestCase):
         self.assertNotIn('IdentitiesOnly', call)
 
     def test_mode_and_flags_are_carried_into_the_remote_command(self):
-        self.run_remote('fix', '--fix-wifi', '--fix-auth',
+        self.run_remote('fix', '--fix-wifi',
                         '--expect-stamp', '20260915-2227', '--ssh-key', '/keys/k')
         call = self.ssh_call()
         self.assertIn('ACRH17_DOCTOR_MODE=fix', call)
         self.assertIn('ACRH17_DOCTOR_FIX_WIFI=1', call)
-        self.assertIn('ACRH17_DOCTOR_FIX_AUTH=1', call)
         self.assertIn("ACRH17_DOCTOR_EXPECT_STAMP='20260915-2227'", call)
         self.assertIn('sh -s', call)
 
@@ -702,6 +615,14 @@ class DoctorSyncTests(unittest.TestCase):
         expected = re.search(r'for svc in ([^;]*); do', self.doctor).group(1).split()
         shipped = re.search(r'for service in ([^;]*); do', self.defaults).group(1).split()
         self.assertEqual(sorted(expected), sorted(shipped))
+
+    def test_project_packages_the_config_enables_are_checked(self):
+        # 这套固件自己维护的包（package/*/Makefile）如果被配置选中，doctor
+        config = (ROOT / 'configs/acrh17.config').read_text(encoding='utf-8')
+        enabled = set(re.findall(r'^CONFIG_PACKAGE_([\w-]+)=y$', config, re.M))
+        local = {p.parent.name for p in (ROOT / 'package').glob('*/Makefile')}
+        core = set(re.search(r"core='([^']*)'", self.doctor).group(1).split())
+        self.assertEqual(sorted(enabled & local), sorted(core & local))
 
     def test_turboacc_keys_match_the_runtime_patch(self):
         keys = re.search(r'for key in (sw_flow[^;]*); do', self.doctor).group(1).split()

@@ -3,16 +3,16 @@ run-name: RT-ACRH17 matrix build · ${{ github.ref_name }} · run ${{ github.run
 on:
   workflow_dispatch:
   push:
-    # The matrix checks out all four fixed variant refs below.  Listening on
-    # the default branch only prevents a batch branch sync from spawning and
-    # cancelling three redundant matrix runs; other branches remain
+    # The matrix checks out the two active distribution refs below. Listening on
+    # the default branch only prevents branch updates from spawning
+    # redundant matrix runs; other branches remain
     # available through workflow_dispatch.
     branches: ['codex/openwrt-24.10']
     paths-ignore: ['**/*.md']
 permissions:
   contents: read
 concurrency:
-  # One matrix run owns all four variants. A newer push replaces an older
+  # One matrix run owns both active distribution variants. A newer push replaces an older
   # matrix run instead of leaving one build per branch consuming a runner.
   group: acrh17-matrix-${{ github.repository }}
   cancel-in-progress: true
@@ -29,7 +29,7 @@ jobs:
         run: |
           python3 - <<'PYTHON'
           import datetime, os
-          # One stamp for the whole run, so the four variants of a release stay
+          # One stamp for the whole run, so the active variants stay
           # recognisable as a set. UTC+8 is the timezone the image is read in.
           zone = datetime.timezone(datetime.timedelta(hours=8))
           started = datetime.datetime.now(zone).strftime('%Y%m%d-%H%M')
@@ -43,10 +43,8 @@ jobs:
           python3 - <<'PYTHON'
           import json, os, subprocess
           variants = [
-              ('openwrt-campus', 'codex/openwrt-24.10', 'OpenWrt 24.10 Campus · mwan3'),
-              ('immortalwrt-campus', 'codex/immortalwrt-24.10', 'ImmortalWrt 24.10 Campus · mwan3'),
-              ('openwrt-singlewan', 'codex/openwrt-24.10-singlewan', 'OpenWrt 24.10 Single WAN'),
-              ('immortalwrt-singlewan', 'codex/immortalwrt-24.10-singlewan', 'ImmortalWrt 24.10 Single WAN'),
+              ('openwrt-campus', 'codex/openwrt-24.10', 'OpenWrt 24.10 Campus · mwan3 available'),
+              ('immortalwrt-campus', 'codex/immortalwrt-24.10', 'ImmortalWrt 24.10 Campus · mwan3 available'),
           ]
           refs = dict(line.split()[::-1] for line in subprocess.check_output(
               ['git', 'ls-remote', 'origin', *['refs/heads/' + ref for _, ref, _ in variants]], text=True).splitlines())
@@ -207,8 +205,17 @@ jobs:
         run: |
           python3 scripts/verify-artifacts.py openwrt/bin/targets/ipq40xx/generic
           cp -R openwrt/bin/targets/ipq40xx/generic/. artifacts/
-          mkdir -p fast-base
+          mkdir -p fast-base/packages
           cp openwrt/bin/targets/ipq40xx/generic/*imagebuilder*.tar.zst fast-base/
+          # uuplugin 不在 ImageBuilder 的包索引里（二进制是构建时从上游取的），
+          # 把编好的 ipk 一并放进基线，快速打包才能装出同样的插件。不带该包的变体不会生成 ipk，无条件 cp 会让空匹配时的打包步骤失败。
+          ipk=$(ls openwrt/bin/packages/*/*/uuplugin_*.ipk 2>/dev/null | head -n 1 || true)
+          if [ -n "$ipk" ]; then
+            cp "$ipk" fast-base/packages/
+            echo "baseline carries $(basename "$ipk")"
+          else
+            echo 'no uuplugin in this variant; baseline keeps the ImageBuilder index only'
+          fi
           python3 scripts/fast-base.py stamp fast-base
 
       - name: Upload firmware
@@ -270,8 +277,8 @@ jobs:
             done
           done
           mapfile -d '' assets < <(find release-assets -type f -name '*.bin' -print0 | sort -z)
-          [ "${#assets[@]}" -eq 4 ] || {
-            printf 'Expected four sysupgrade .bin files, found %s\n' "${#assets[@]}" >&2
+          [ "${#assets[@]}" -eq 2 ] || {
+            printf 'Expected two sysupgrade .bin files, found %s\n' "${#assets[@]}" >&2
             find release-input -maxdepth 3 -type f -print >&2
             exit 1
           }

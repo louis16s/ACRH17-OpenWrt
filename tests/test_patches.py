@@ -112,63 +112,24 @@ class Ua3fMwan3PatchTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
 
 
-class ArgonPatchTests(unittest.TestCase):
-    WGET_ANY_DEPENDS = "LUCI_DEPENDS:=+USE_APK:wget-any +!USE_APK:wget +jsonfilter\n"
-    NEEDLE = ('<a href="https://github.com/jerrykuku/luci-theme-argon" target="_blank">'
-              'ArgonTheme {# vPKG_VERSION #}</a>')
 
-    def _root(self, directory, makefile=None):
-        root = Path(directory) / "luci-theme-argon"
-        (root / "ucode/template/themes/argon").mkdir(parents=True)
-        (root / "Makefile").write_text(self.WGET_ANY_DEPENDS if makefile is None else makefile)
-        for name in ("footer.ut", "footer_login.ut"):
-            (root / "ucode/template/themes/argon" / name).write_text(self.NEEDLE + "\n")
-        return root
-
-    def _run(self, root):
-        return subprocess.run(["python3", "scripts/patch-argon-footer.py", str(root)],
-                              capture_output=True)
-
-    def test_drops_wget_any_and_injects_the_author_link(self):
+class FootstrapVersionPatchTests(unittest.TestCase):
+    def test_pins_release_version_after_copying_source(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = self._root(directory)
-            self.assertEqual(self._run(root).returncode, 0)
-            makefile = (root / "Makefile").read_text()
-            footers = [(root / "ucode/template/themes/argon" / name).read_text()
-                       for name in ("footer.ut", "footer_login.ut")]
-        self.assertNotIn("wget-any", makefile)
-        self.assertIn("LUCI_DEPENDS:=+!USE_APK:wget +jsonfilter", makefile)
-        for footer in footers:
-            self.assertEqual(footer.count("https://530555.xyz"), 1)
+            root = Path(directory)
+            (root / 'Makefile').write_text('PKG_NAME:=luci-theme-footstrap\nLUCI_NAME:=luci-theme-footstrap\n')
+            result = subprocess.run(['python3', 'scripts/patch-footstrap-version.py', str(root), '0.14.17'],
+                                    capture_output=True)
+            makefile = (root / 'Makefile').read_text()
+        self.assertEqual(result.returncode, 0)
+        self.assertIn('PKG_VERSION:=0.14.17', makefile)
 
-    def test_is_idempotent(self):
+    def test_rejects_unexpected_version_or_package_layout(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = self._root(directory)
-            self._run(root)
-            self.assertEqual(self._run(root).returncode, 0)
-            footer = (root / "ucode/template/themes/argon/footer.ut").read_text()
-        self.assertEqual(footer.count("https://530555.xyz"), 1)
-
-    def test_rejects_a_reworded_wget_any_dependency(self):
-        # Silently leaving wget-any behind would only surface much later as an
-        # unresolvable package during the build.
-        with tempfile.TemporaryDirectory() as directory:
-            root = self._root(directory, "LUCI_DEPENDS:=+USE_APK:wget-any:x +!USE_APK:wget +jsonfilter\n")
-            result = self._run(root)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("wget-any", result.stderr.decode())
-
-    def test_rejects_a_makefile_without_the_wget_dependency(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = self._root(directory, "LUCI_DEPENDS:=+jsonfilter\n")
-            result = self._run(root)
-        self.assertNotEqual(result.returncode, 0)
-
-    def test_rejects_a_footer_whose_layout_changed(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = self._root(directory)
-            (root / "ucode/template/themes/argon/footer.ut").write_text("<a>nothing useful</a>\n")
-            result = self._run(root)
+            root = Path(directory)
+            (root / 'Makefile').write_text('PKG_NAME:=luci-theme-footstrap\nPKG_VERSION:=0.1.0\n')
+            result = subprocess.run(['python3', 'scripts/patch-footstrap-version.py', str(root), '0.14.17'],
+                                    capture_output=True)
         self.assertNotEqual(result.returncode, 0)
 
 
