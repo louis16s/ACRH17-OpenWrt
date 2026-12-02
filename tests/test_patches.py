@@ -113,6 +113,30 @@ class Ua3fMwan3PatchTests(unittest.TestCase):
 
 
 
+class ImmortalSSLDefaultPatchTests(unittest.TestCase):
+    def test_replaces_immortal_openssl_default_and_is_idempotent(self):
+        slash = chr(92)
+        source = "\n".join(("DEFAULT_PACKAGES += " + slash, "\tlibustream-openssl " + slash, "\tbase-files")) + "\n"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'target.mk'
+            path.write_text(source)
+            command = ['python3', 'scripts/patch-immortal-ssl-default.py', str(path)]
+            subprocess.run(command, check=True, capture_output=True)
+            subprocess.run(command, check=True, capture_output=True)
+            result = path.read_text()
+        self.assertIn("\tlibustream-mbedtls " + slash + "\n", result)
+        self.assertNotIn('libustream-openssl', result)
+
+    def test_rejects_unrecognized_target_defaults(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'target.mk'
+            path.write_text('DEFAULT_PACKAGES +=\n\tbusybox\n')
+            result = subprocess.run(['python3', 'scripts/patch-immortal-ssl-default.py', str(path)],
+                                    capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Unexpected ImmortalWrt target defaults', result.stderr)
+
+
 class FootstrapVersionPatchTests(unittest.TestCase):
     def test_pins_release_version_after_copying_source(self):
         with tempfile.TemporaryDirectory() as directory:
