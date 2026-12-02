@@ -17,8 +17,9 @@ fetch_source() {
 fetch_source https://github.com/SunBK201/UA3F.git "$UA3F_COMMIT" package/UA3F
 python3 "$PROJECT/scripts/patch-ua3f.py" package/UA3F/openwrt/Makefile
 python3 "$PROJECT/scripts/patch-ua3f-mwan3.py" package/UA3F
-fetch_source https://github.com/jerrykuku/luci-theme-argon.git "$ARGON_COMMIT" package/luci-theme-argon
-python3 "$PROJECT/scripts/patch-argon-footer.py" package/luci-theme-argon
+fetch_source https://github.com/VizzleTF/luci-theme-footstrap.git "$FOOTSTRAP_COMMIT" footstrap-source
+cp -R footstrap-source/luci-theme-footstrap package/
+python3 "$PROJECT/scripts/patch-footstrap-version.py" package/luci-theme-footstrap "$FOOTSTRAP_VERSION"
 fetch_source https://github.com/chenmozhijin/luci-app-turboacc.git "$TURBOACC_COMMIT" turboacc-source
 cp -R turboacc-source/luci-app-turboacc package/
 python3 "$PROJECT/scripts/patch-turboacc.py" package/luci-app-turboacc/Makefile

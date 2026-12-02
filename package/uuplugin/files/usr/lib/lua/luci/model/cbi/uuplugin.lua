@@ -106,13 +106,13 @@ if api_sn and api_sn ~= "" and sn ~= "" and api_sn ~= sn then
 end
 dashboard.activated = activated ~= "" and activated:sub(1, 60):gsub("\n", " ")
 	or translate("未激活")
-dashboard.activated_hint = translate("App 端绑定状态，语义由插件自行维护")
+dashboard.activated_hint = translate("插件激活信息；不代表目标电脑的 WoL 已配置完成")
 dashboard.version = version ~= "" and version or translate("未知")
 dashboard.version_hint = translate("随固件冻结，不做运行时自更新")
 
 m = Map("uuplugin", translate("UU 加速器 / 远程开机"),
-	translate("网易 UU 路由器插件。它作为单个 procd 服务常驻，用云端通道收发唤醒包；"
-		.. "设备身份保存在 /etc/uu/id，重启与 sysupgrade 都不会丢。"))
+	translate("这里显示 UU 路由器插件状态并提供 UU 远程开机指引。远程唤醒还需要在 UU 远程 App 中完成设置，"
+		.. "并确保目标电脑支持且已开启 Wake-on-LAN。"))
 m:append(dashboard)
 
 -- 按钮必须落在具名 section 里：SimpleSection 不记 section 名，CBI 解析它的子节点

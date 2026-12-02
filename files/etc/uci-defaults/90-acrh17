@@ -8,6 +8,12 @@
 for service in watchcat ddns mwan3; do
 	[ -x "/etc/init.d/$service" ] && /etc/init.d/"$service" disable
 done
+# Migrate the project’s previous default theme before the retained-config guard. The Argon
+# package is no longer installed, so leaving its media path would produce a broken LuCI skin.
+if [ "$(uci -q get luci.main.mediaurlbase)" = '/luci-static/argon' ]; then
+	uci -q set luci.main.mediaurlbase='/luci-static/footstrap'
+	uci -q commit luci
+fi
 # UCI defaults are reinstalled by sysupgrade. Never overwrite a retained
 # password, LAN/Wi-Fi settings or service choices on an existing installation.
 # Older project images have no marker, but a configured root password is an
@@ -32,7 +38,7 @@ uci -q delete system.ntp.server
 uci -q add_list system.ntp.server='ntp.aliyun.com'
 uci -q add_list system.ntp.server='ntp.tencent.com'
 uci -q add_list system.ntp.server='pool.ntp.org'
-uci -q set luci.main.mediaurlbase='/luci-static/argon'
+uci -q set luci.main.mediaurlbase='/luci-static/footstrap'
 uci -q set dhcp.@dnsmasq[0].noresolv='1'
 uci -q set dhcp.@dnsmasq[0].strictorder='1'
 uci -q delete dhcp.@dnsmasq[0].server
@@ -128,15 +134,6 @@ for iface in $(uci show wireless 2>/dev/null | sed -n "s/^wireless\.\([^.=]*\)=w
 	esac
 done
 uci -q commit wireless
-uci -q set argon.main=global
-uci -q set argon.main.mode=dark
-uci -q set argon.main.primary="#5e72e4"
-uci -q set argon.main.dark_primary="#483d8b"
-uci -q set argon.main.blur=10
-uci -q set argon.main.blur_dark=10
-uci -q set argon.main.transparency=0.5
-uci -q set argon.main.transparency_dark=0.5
-uci -q commit argon
 uci -q set system.@system[0].zram_size_mb='64'
 uci -q commit system
 # Services become active once their real uplinks / printer are configured in LuCI.

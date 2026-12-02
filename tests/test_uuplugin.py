@@ -299,6 +299,15 @@ class PageWiringTests(unittest.TestCase):
                     (PKG / 'files/usr/lib/lua/luci/model/cbi' / (model + '.lua')).is_file())
         self.assertIn('"/etc/config/uuplugin"', controller)
 
+    def test_remote_wake_guide_is_distinct_from_plugin_health(self):
+        template = (PKG / 'files/usr/lib/lua/luci/view/uuplugin/dashboard.htm').read_text()
+        self.assertIn('id="uu-wol-title"', template)
+        self.assertIn('UU 远程 App', template)
+        self.assertIn('Wake On LAN', template)
+        self.assertIn('https://uuyc163.net/features/wol/index.html', template)
+        self.assertIn('若 UU 远程 App 未识别此路由器', template)
+        self.assertIn('不代表目标电脑的 WoL 已配置完成', self.model)
+
 
 class PackageRecipeTests(unittest.TestCase):
     """把 Makefile 里的配方本身跑一遍。

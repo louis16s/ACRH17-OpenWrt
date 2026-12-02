@@ -712,7 +712,7 @@ group_packages() {
 		skip 'opkg list-installed 没有输出，跳过软件包检查'
 		return
 	fi
-	core='ua3f luci-app-turboacc smartdns luci-app-smartdns luci-theme-argon luci-app-commands
+	core='ua3f luci-app-turboacc smartdns luci-app-smartdns luci-theme-footstrap luci-app-commands
 watchcat luci-app-watchcat ddns-scripts luci-app-ddns p910nd luci-app-p910nd
 kmod-usb-printer kmod-usb-net-cdc-mbim kmod-usb-net-rndis kmod-usb-net-cdc-ncm umbim
 luci-proto-mbim kmod-tcp-bbr zram-swap irqbalance curl jsonfilter luci-compat

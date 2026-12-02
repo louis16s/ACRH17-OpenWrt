@@ -89,7 +89,7 @@ UCI = {
     'wireless.default_radio1.key': 'campus-wifi-key',
     'system.@system[0].hostname': 'DESKTOP-ACRH17',
     'system.@system[0].timezone': 'CST-8',
-    'luci.main.mediaurlbase': '/luci-static/argon',
+    'luci.main.mediaurlbase': '/luci-static/footstrap',
 }
 for _index, _name in enumerate(('重启 UA3F',
                                 '重拨 USB WAN', '重启打印服务', '查看 USB 设备',
@@ -105,7 +105,7 @@ PACKAGES = """ua3f - 2024.11
 luci-app-turboacc - 1.0
 smartdns - 1.2024
 luci-app-smartdns - 1.0
-luci-theme-argon - 2.3
+luci-theme-footstrap - 0.14.17
 luci-app-commands - 1.0
 watchcat - 5
 luci-app-watchcat - 5

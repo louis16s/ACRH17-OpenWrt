@@ -1,14 +1,7 @@
 /* UU 页面样式。
  *
- * 页面有三块表面：状态面板（dashboard.htm）、日志抽屉（logs.htm）以及包住它们的
- * CBI section。全部限定在 #cbi-uuplugin 之下，不外溢到 LuCI 其它页面；选择器用
- * class 而不是 id，因为同一个 config/section 对会被 CBI 渲染成多个 section，
- * 它们的 id 都是 cbi-uuplugin-main。
- *
- * 两套配色是刻意的。状态面板两种主题下都保持深色，它是页面上唯一要跳出来的
- * 元素；其余部分跟随主题 —— argon 在 dark.css 里用 !important 重定义了
- * --bg-light/--bg-gray，因此表面色读 --bg-light 就能自动跟着主题走，边框和底纹
- * 用中间灰，在深色和浅色底上都读得清，文字颜色一律不写死。
+ * 状态面板使用独立的深色强调色；其余表面使用继承文字色配合 color-mix，跟随主题明暗，
+ * 不绑定主题私有变量，避免第三方 LuCI 应用与主题切换互相冲突。
  */
 
 #cbi-uuplugin {
@@ -21,11 +14,11 @@
 	--uu-hero-line: rgba(148, 163, 184, .22);
 
 	/* 其余部分跟随主题 */
-	--uu-surface: var(--bg-light, #fff);
-	--uu-muted: var(--gray, #8898aa);
-	--uu-line: rgba(136, 152, 170, .34);
-	--uu-tint: rgba(136, 152, 170, .12);
-	--uu-shadow: 0 1px 2px rgba(23, 43, 77, .06);
+	--uu-surface: var(--background-color-high, color-mix(in srgb, currentColor 4%, transparent));
+	--uu-muted: var(--text-color-medium, color-mix(in srgb, currentColor 62%, transparent));
+	--uu-line: var(--border-color-medium, color-mix(in srgb, currentColor 22%, transparent));
+	--uu-tint: color-mix(in srgb, var(--success-color-high, #2ab47e) 12%, transparent);
+	--uu-shadow: 0 1px 2px color-mix(in srgb, currentColor 8%, transparent);
 
 	--uu-radius: 16px;
 	--uu-gap: 1rem;
@@ -133,6 +126,141 @@
 
 .uu-summary b { color: var(--uu-hero-accent); font-size: .8rem; }
 .uu-summary span { overflow-wrap: anywhere; color: #c3d8cd; font-size: .84rem; }
+
+/* ----------------------------------------------- UU 远程开机指引 -- */
+
+.uu-wol-guide {
+	margin: 1rem 0 1.25rem;
+	padding: 1.35rem;
+	border: 1px solid var(--uu-line);
+	border-radius: var(--uu-radius);
+	background: var(--uu-surface);
+	box-shadow: var(--uu-shadow);
+}
+
+.uu-guide-heading {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 1rem;
+	margin-bottom: 1rem;
+}
+
+.uu-guide-heading h3 {
+	margin: 0;
+	color: inherit;
+	font-size: 1.12rem;
+	font-weight: 700;
+}
+
+.uu-guide-heading p:not(.uu-eyebrow) {
+	max-width: 48rem;
+	margin: .35rem 0 0;
+	color: var(--uu-muted);
+	font-size: .84rem;
+}
+
+.uu-eyebrow {
+	margin: 0 0 .25rem;
+	color: var(--success-color-high, #16865f);
+	font-size: .7rem;
+	font-weight: 750;
+	letter-spacing: .09em;
+	text-transform: uppercase;
+}
+
+.uu-guide-links {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: .5rem;
+}
+
+.uu-guide-links a {
+	display: inline-flex;
+	align-items: center;
+	min-height: 2.25rem;
+	padding: .4rem .7rem;
+	border: 1px solid var(--uu-line);
+	border-radius: 9px;
+	color: inherit;
+	font-size: .76rem;
+	font-weight: 650;
+	text-decoration: none;
+}
+
+.uu-guide-links a:hover { border-color: var(--primary-color-high, #28a879); color: var(--primary-color-high, #16865f); }
+
+.uu-wol-steps {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: .75rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.uu-wol-steps li {
+	display: grid;
+	grid-template-columns: 2rem minmax(0, 1fr);
+	align-content: start;
+	gap: .8rem;
+	min-height: 9rem;
+	padding: 1rem;
+	border: 1px solid var(--uu-line);
+	border-radius: 12px;
+	background: var(--uu-surface);
+	background: color-mix(in srgb, var(--uu-surface) 90%, var(--success-color-high, #2ab47e) 10%);
+}
+
+.uu-step-number {
+	display: grid;
+	width: 2rem;
+	height: 2rem;
+	place-items: center;
+	border-radius: 50%;
+	background: color-mix(in srgb, var(--success-color-high, #2ab47e) 18%, transparent);
+	color: var(--success-color-high, #137851);
+	font-size: .86rem;
+	font-weight: 750;
+}
+
+.uu-wol-steps h4 {
+	margin: .1rem 0 .4rem;
+	color: inherit;
+	font-size: .9rem;
+	font-weight: 700;
+}
+
+.uu-wol-steps p {
+	margin: 0;
+	color: var(--uu-muted);
+	font-size: .8rem;
+	line-height: 1.65;
+}
+
+.uu-step-state {
+	display: inline-flex;
+	gap: .4rem;
+	margin-top: .65rem;
+	padding: .3rem .55rem;
+	border-radius: 7px;
+	background: var(--uu-tint);
+	font-size: .74rem;
+}
+
+.uu-wol-note {
+	margin: .85rem 0 0;
+	padding: .75rem .9rem;
+	border-left: 3px solid #d7a129;
+	border-radius: 0 8px 8px 0;
+	background: rgba(215, 161, 41, .1);
+	color: var(--uu-muted);
+	font-size: .78rem;
+	line-height: 1.6;
+}
+
+.uu-wol-note strong { margin-right: .35rem; color: inherit; }
 
 /* ---------------------------------------------------------- CBI 区块 -- */
 
@@ -251,4 +379,9 @@
 	.uu-hero { align-items: flex-start; flex-direction: column; }
 	.uu-cards { grid-template-columns: 1fr; }
 	.uu-summary { grid-template-columns: 1fr; gap: .35rem; }
+	.uu-wol-guide { padding: 1rem; }
+	.uu-guide-heading { flex-direction: column; }
+	.uu-guide-links { justify-content: flex-start; }
+	.uu-wol-steps { grid-template-columns: 1fr; }
+	.uu-wol-steps li { min-height: 0; }
 }

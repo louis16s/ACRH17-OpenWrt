@@ -7,6 +7,34 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 class DefaultsTests(unittest.TestCase):
+    def test_footstrap_is_the_default_and_legacy_argon_is_migrated(self):
+        text = (ROOT / 'files/etc/uci-defaults/90-acrh17').read_text()
+        migration = text.index("uci -q set luci.main.mediaurlbase='/luci-static/footstrap'")
+        guard = text.index('uci -q set network.lan.ipaddr=')
+        self.assertLess(migration, guard)
+        self.assertIn("= '/luci-static/argon'", text[:guard])
+        self.assertIn("uci -q set luci.main.mediaurlbase='/luci-static/footstrap'", text[guard:])
+        config = (ROOT / 'configs/acrh17.config').read_text()
+        self.assertIn('CONFIG_PACKAGE_luci-theme-footstrap=y', config)
+        self.assertNotIn('CONFIG_PACKAGE_luci-theme-argon=y', config)
+        sources = (ROOT / 'sources.env').read_text()
+        self.assertIn('FOOTSTRAP_COMMIT=031940ac6de9fc566986c6c3524a479e6b41badd', sources)
+        self.assertIn('FOOTSTRAP_VERSION=0.14.17', sources)
+        prepare = (ROOT / 'scripts/prepare.sh').read_text()
+        self.assertIn('patch-footstrap-version.py', prepare)
+        self.assertIn('footstrap-source/luci-theme-footstrap package/', prepare)
+        self.assertNotIn('luci-theme-argon', prepare)
+
+    def test_firmware_matrix_keeps_only_the_two_campus_distributions(self):
+        build = (ROOT / '.github/workflows/build.yml').read_text()
+        fast = (ROOT / '.github/workflows/fast-image.yml').read_text()
+        self.assertIn("('openwrt-campus', 'codex/openwrt-24.10'", build)
+        self.assertIn("('immortalwrt-campus', 'codex/immortalwrt-24.10'", build)
+        self.assertEqual(build.count("('openwrt-campus',"), 1)
+        self.assertEqual(build.count("('immortalwrt-campus',"), 1)
+        self.assertNotIn('singlewan', build + fast)
+        self.assertIn('mwan3 多 WAN 支持，服务默认关闭', (ROOT / 'README.md').read_text())
+
     def test_smartdns_is_enabled_on_ipv4_only_listener(self):
         text = (ROOT / 'files/etc/uci-defaults/90-acrh17').read_text()
         self.assertIn("uci -q set smartdns.@smartdns[0].enabled='1'", text)

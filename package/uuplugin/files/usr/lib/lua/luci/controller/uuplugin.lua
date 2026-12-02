@@ -5,5 +5,5 @@ function index()
 	if not require("nixio.fs").access("/etc/config/uuplugin") then
 		return
 	end
-	entry({"admin", "services", "uuplugin"}, cbi("uuplugin"), _("UU 加速器"), 62).dependent = false
+	entry({"admin", "services", "uuplugin"}, cbi("uuplugin"), _("UU 加速器 / 远程开机"), 62).dependent = false
 end
