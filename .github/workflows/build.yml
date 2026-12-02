@@ -3,7 +3,7 @@ run-name: RT-ACRH17 matrix build · ${{ github.ref_name }} · run ${{ github.run
 on:
   workflow_dispatch:
   push:
-    # The matrix checks out all four fixed variant refs below.  Listening on
+    # The matrix checks out the three active variant refs below. Listening on
     # the default branch only prevents a batch branch sync from spawning and
     # cancelling three redundant matrix runs; other branches remain
     # available through workflow_dispatch.
@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  # One matrix run owns all four variants. A newer push replaces an older
+  # One matrix run owns all three active variants. A newer push replaces an older
   # matrix run instead of leaving one build per branch consuming a runner.
   group: acrh17-matrix-${{ github.repository }}
   cancel-in-progress: true
@@ -29,7 +29,7 @@ jobs:
         run: |
           python3 - <<'PYTHON'
           import datetime, os
-          # One stamp for the whole run, so the four variants of a release stay
+          # One stamp for the whole run, so the three active variants stay
           # recognisable as a set. UTC+8 is the timezone the image is read in.
           zone = datetime.timezone(datetime.timedelta(hours=8))
           started = datetime.datetime.now(zone).strftime('%Y%m%d-%H%M')
@@ -45,7 +45,6 @@ jobs:
           variants = [
               ('openwrt-campus', 'codex/openwrt-24.10', 'OpenWrt 24.10 Campus · mwan3'),
               ('immortalwrt-campus', 'codex/immortalwrt-24.10', 'ImmortalWrt 24.10 Campus · mwan3'),
-              ('openwrt-singlewan', 'codex/openwrt-24.10-singlewan', 'OpenWrt 24.10 Single WAN'),
               ('immortalwrt-singlewan', 'codex/immortalwrt-24.10-singlewan', 'ImmortalWrt 24.10 Single WAN'),
           ]
           refs = dict(line.split()[::-1] for line in subprocess.check_output(
@@ -281,8 +280,8 @@ jobs:
             done
           done
           mapfile -d '' assets < <(find release-assets -type f -name '*.bin' -print0 | sort -z)
-          [ "${#assets[@]}" -eq 4 ] || {
-            printf 'Expected four sysupgrade .bin files, found %s\n' "${#assets[@]}" >&2
+          [ "${#assets[@]}" -eq 3 ] || {
+            printf 'Expected three sysupgrade .bin files, found %s\n' "${#assets[@]}" >&2
             find release-input -maxdepth 3 -type f -print >&2
             exit 1
           }

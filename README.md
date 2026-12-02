@@ -60,8 +60,8 @@ Actions 页面：<https://github.com/louis16s/ACRH17-OpenWrt/actions>
 
 固件版本号以**本次编译的开始时间**为准。`resolve` 作业在 run 开始时取一次
 UTC+8 时间戳（`YYYYMMDD-HHMM`），追加到上游 `include/version.mk` 的默认版本号
-之后，例如 `24.10-SNAPSHOT-20260913-2359`；四个变体共用同一个时间戳，
-便于把一次 Release 里的四份镜像认作同一批。`CONFIG_VERSION_CODE` 写入对应变体
+之后，例如 `24.10-SNAPSHOT-20260913-2359`；三个活动变体共用同一个时间戳，
+便于把一次 Release 里的三份镜像认作同一批。`CONFIG_VERSION_CODE` 写入对应变体
 的短提交号，因此在设备上 `cat /etc/openwrt_release` 可以同时看到批次和具体来源。
 这两个值是 make 变量而非 kconfig 符号，会作为命令行参数传给 `make`，而不是写进
 `.config`——`make defconfig` 会把无法识别的符号从 `.config` 中清掉。
@@ -311,8 +311,8 @@ RT-ACRH17 的 5 GHz 使用 QCA9984，官方 OpenWrt 24.10 设备定义使用
 
 ## 构建提速与稳定性
 
-完整构建使用一个矩阵 run，在同一次 Actions 中并行编译 OpenWrt / ImmortalWrt
-的 Campus（mwan3）和 Single WAN 四个变体；默认分支的提交会取消旧的矩阵 run，
+完整构建使用一个矩阵 run，在同一次 Actions 中并行编译 OpenWrt Campus、ImmortalWrt
+Campus 和 ImmortalWrt Single WAN 三个活动变体；默认分支的提交会取消旧的矩阵 run，
 避免批量同步变体分支时重复占用 runner。每个变体的固件和日志使用
 `RT-ACRH17-<variant>-<run_id>` 命名。其他变体分支仍可在 Actions 中手动触发同一矩阵。
 纯 Markdown 修改不触发完整编译。下载目录与 ccache 分开缓存；ccache 通过
@@ -330,7 +330,7 @@ SmartDNS；启用 mwan3 或代理重写时应先验证正常路径，再在实�
 对吞吐、重写和故障切换的影响，不把加速开关全部打开作为默认优化。
 
 完整矩阵构建成功后，Actions 会自动创建一个以 `build-<run_id>` 命名的 GitHub
-Release。Release 只附加四个变体的 `sysupgrade.bin`；对应的 initramfs、构建配置和
+Release。Release 只附加三个活动变体的 `sysupgrade.bin`；对应的 initramfs、构建配置和
 完整日志仍保留在同一次 Actions 的 artifacts 中。首次测试请先确认 OpBoot 版本是否
 支持 RAM/临时启动，并使用同一变体的 initramfs；确认设备可正常启动后再刷对应的
 sysupgrade.bin。Release 流程不会生成或写入 ART、EEPROM、Factory、校准或 Bootloader
@@ -341,8 +341,8 @@ sysupgrade.bin。Release 流程不会生成或写入 ART、EEPROM、Factory、�
 
 - `codex/openwrt-24.10`：OpenWrt Campus，原 main 分支，UA3F + mwan3 校园版。
 - `codex/immortalwrt-24.10`：ImmortalWrt Campus，UA3F + mwan3 校园版。
-- `codex/openwrt-24.10-singlewan`：OpenWrt Single WAN，UA3F 单上联版。
 - `codex/immortalwrt-24.10-singlewan`：ImmortalWrt Single WAN，UA3F 单上联版。
+- `codex/openwrt-24.10-singlewan`：历史兼容分支，代码树与 OpenWrt Campus 相同，已退出构建矩阵。
 
 LuCI 网关字段转义和折叠区域校验提示。包配置与成品 manifest 同时检查明确排除的包，
 并检查 libustream 提供者冲突。恢复重试通过行为测试验证。
@@ -353,10 +353,10 @@ LuCI 网关字段转义和折叠区域校验提示。包配置与成品 manifest
 
 ## 2026-09-12 审查更新
 
-最新已完成产物 `build-34676435773` 的四种镜像已通过 SHA-256、设备 tar/FIT
+此前已完成产物 `build-34676435773` 的四种镜像已通过 SHA-256、设备 tar/FIT
 结构、SquashFS、包清单、脚本来源及权限核对；详情见 [审查记录](docs/CODE_AUDIT.md)。
 后续矩阵构建先通过 Linux 双 WAN 路由和 NFQUEUE 标记测试，再编译固件。
-构建启动时固定四个变体的提交，Release 附带四个 `.bin` 的 `sha256sums`。
+构建启动时固定三个活动变体的提交，Release 附带三个 `.bin` 的 `sha256sums`。
 
 保留配置升级时，初始化脚本保留已有密码、网络、Wi-Fi 和服务选择；全新安装
 继续使用上文的默认配置。旧版本通过已配置的 root 密码识别已安装系统。

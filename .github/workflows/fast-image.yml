@@ -14,7 +14,6 @@ on:
         options:
           - openwrt-campus
           - immortalwrt-campus
-          - openwrt-singlewan
           - immortalwrt-singlewan
 permissions:
   actions: read
@@ -30,7 +29,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       BASE_RUN: ${{ inputs.base_run }}
       VARIANT: ${{ inputs.variant }}
-      VARIANT_REF: ${{ fromJSON('{"openwrt-campus":"codex/openwrt-24.10","immortalwrt-campus":"codex/immortalwrt-24.10","openwrt-singlewan":"codex/openwrt-24.10-singlewan","immortalwrt-singlewan":"codex/immortalwrt-24.10-singlewan"}')[inputs.variant] }}
+      VARIANT_REF: ${{ fromJSON('{"openwrt-campus":"codex/openwrt-24.10","immortalwrt-campus":"codex/immortalwrt-24.10","immortalwrt-singlewan":"codex/immortalwrt-24.10-singlewan"}')[inputs.variant] }}
     steps:
       - uses: actions/checkout@v7
         with:
