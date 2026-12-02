@@ -33,6 +33,7 @@ class DefaultsTests(unittest.TestCase):
         self.assertEqual(build.count("('openwrt-campus',"), 1)
         self.assertEqual(build.count("('immortalwrt-campus',"), 1)
         self.assertNotIn('singlewan', build + fast)
+        self.assertIn('[ "${#assets[@]}" -eq 2 ]', build)
         self.assertIn('mwan3 多 WAN 支持，服务默认关闭', (ROOT / 'README.md').read_text())
 
 

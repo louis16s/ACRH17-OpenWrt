@@ -279,8 +279,8 @@ jobs:
             done
           done
           mapfile -d '' assets < <(find release-assets -type f -name '*.bin' -print0 | sort -z)
-          [ "${#assets[@]}" -eq 3 ] || {
-            printf 'Expected three sysupgrade .bin files, found %s\n' "${#assets[@]}" >&2
+          [ "${#assets[@]}" -eq 2 ] || {
+            printf 'Expected two sysupgrade .bin files, found %s\n' "${#assets[@]}" >&2
             find release-input -maxdepth 3 -type f -print >&2
             exit 1
           }
