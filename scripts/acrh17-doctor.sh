@@ -340,6 +340,10 @@ group_services() {
 	# 项目默认要开的服务。缺符号链接时功能看起来正常（进程可能还在跑），但重启后
 	# 就没了，所以这里按「启用」判定。
 	for svc in smartdns ua3f irqbalance turboacc; do
+		if [ "$svc" = smartdns ] && [ "$(uget 'smartdns.@smartdns[0].enabled')" = 0 ]; then
+			info 'SmartDNS 已在配置中停用'
+			continue
+		fi
 		[ -x "${ROOT}/etc/init.d/$svc" ] || { warn "缺少 /etc/init.d/${svc}"; continue; }
 		if svc_enabled "$svc"; then
 			ok "${svc} 已启用"
@@ -378,25 +382,30 @@ group_services() {
 		trouble 'ua3f 已启用但进程不在' "${ROOT}/etc/init.d/ua3f restart"
 	fi
 
-	listen_snapshot
-	if printf '%s' "$LISTEN_CACHE" | grep -q '6053'; then
-		ok 'SmartDNS 在监听 6053'
-	else
-		trouble 'SmartDNS 没有监听 6053（dnsmasq 的上游是 127.0.0.1#6053，解析会全断）' \
-			"${ROOT}/etc/init.d/smartdns restart"
-	fi
-	# 限制入口靠的是 SO_BINDTODEVICE（bind_device + bind_device_name），不是监听地址：
-	# 开了设备绑定，netstat 里照样是通配地址。按监听地址判会把这份正确配置报成
-	# 「没绑回环」——真机上就是这么误报的。
-	sd_bind="$(uget smartdns.@smartdns[0].bind_device)"
-	sd_dev="$(uget smartdns.@smartdns[0].bind_device_name)"
-	if [ "$sd_bind" = 1 ] && [ "$sd_dev" = lo ]; then
-		ok 'SmartDNS 只收 lo 的查询（bind_device=1, bind_device_name=lo）'
-	elif printf '%s' "$LISTEN_CACHE" | grep -q '127\.0\.0\.1:6053'; then
-		ok 'SmartDNS 监听 127.0.0.1:6053'
-	else
-		trouble "SmartDNS 没绑回环（bind_device=${sd_bind:-未设} name=${sd_dev:-未设}），局域网可直接查 6053" \
-			"uci -q set smartdns.@smartdns[0].bind_device=1 && uci -q set smartdns.@smartdns[0].bind_device_name=lo && uci -q commit smartdns && ${ROOT}/etc/init.d/smartdns restart"
+	if [ "$(uget 'smartdns.@smartdns[0].enabled')" != 0 ]; then
+		listen_snapshot
+		if printf '%s\n' "$LISTEN_CACHE" | awk '
+			$1 ~ /^(tcp|udp)[46]?$/ && ($2 ~ /^[0-9]+$/ ? $4 : $5) ~ /:6053$/ { found=1 }
+			END { exit !found }
+		'; then
+			ok 'SmartDNS 在监听 6053'
+		else
+			trouble 'SmartDNS 没有监听项目默认端口 6053' \
+				"${ROOT}/etc/init.d/smartdns restart"
+		fi
+		# 限制入口靠的是 SO_BINDTODEVICE（bind_device + bind_device_name），不是监听地址：
+		# 开了设备绑定，netstat 里照样是通配地址。按监听地址判会把这份正确配置报成
+		# 「没绑回环」——真机上就是这么误报的。
+		sd_bind="$(uget smartdns.@smartdns[0].bind_device)"
+		sd_dev="$(uget smartdns.@smartdns[0].bind_device_name)"
+		if [ "$sd_bind" = 1 ] && [ "$sd_dev" = lo ]; then
+			ok 'SmartDNS 只收 lo 的查询（bind_device=1, bind_device_name=lo）'
+		elif printf '%s' "$LISTEN_CACHE" | grep -q '127\.0\.0\.1:6053'; then
+			ok 'SmartDNS 监听 127.0.0.1:6053'
+		else
+			trouble "SmartDNS 没绑回环（bind_device=${sd_bind:-未设} name=${sd_dev:-未设}），局域网可直接查 6053" \
+				"uci -q set smartdns.@smartdns[0].bind_device=1 && uci -q set smartdns.@smartdns[0].bind_device_name=lo && uci -q commit smartdns && ${ROOT}/etc/init.d/smartdns restart"
+		fi
 	fi
 
 	if [ "$(uget p910nd.@p910nd[0].enabled)" = 1 ]; then
@@ -458,10 +467,13 @@ group_network() {
 	fi
 	missing=''
 	for entry in '127.0.0.1#6053' 223.5.5.5 119.29.29.29 114.114.114.114 '/scau.edu.cn/202.116.160.33'; do
+		if [ "$entry" = '127.0.0.1#6053' ] && [ "$(uget 'smartdns.@smartdns[0].enabled')" = 0 ]; then
+			continue
+		fi
 		has_word "$dns_servers" "$entry" || missing="${missing} ${entry}"
 	done
 	if [ -z "$missing" ]; then
-		ok 'dnsmasq 服务器列表包含 SmartDNS、三个直连回退和校园 DNS 分流'
+		ok 'dnsmasq 服务器列表符合当前配置'
 	else
 		# $s 要在 eval 时才展开，所以这条修复命令必须保持单引号。
 		# shellcheck disable=SC2016

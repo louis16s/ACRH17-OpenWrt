@@ -553,6 +553,33 @@ class DetectionTests(DoctorTestCase):
         out = self.fixture.run().stdout
         self.assertIn('SmartDNS 没绑回环', out)
 
+    def test_smartdns_port_must_be_the_exact_local_port(self):
+        for tool, row, expected in (
+            ('netstat', 'tcp 0 0 0.0.0.0:16053 0.0.0.0:6053 LISTEN', False),
+            ('netstat', 'udp 0 0 :::6053 :::*', True),
+            ('ss', 'udp UNCONN 0 0 [::]:6053 [::]:*', True),
+        ):
+            with self.subTest(tool=tool, row=row):
+                if tool == 'ss':
+                    self.fixture.command('netstat', '#!/bin/sh\nexit 1\n')
+                self.fixture.command(tool, f"#!/bin/sh\nprintf '%s\\n' '{row}'\n")
+                out = self.fixture.run().stdout
+                self.assertEqual('SmartDNS 在监听 6053' in out, expected, out)
+
+    def test_fix_keeps_explicitly_disabled_smartdns_disabled(self):
+        f = self.fixture
+        f.uci['smartdns.@smartdns[0].enabled'] = '0'
+        key = 'dhcp.@dnsmasq[0].server'
+        f.uci[key] = f.uci[key].replace('127.0.0.1#6053 ', '')
+        f.save_uci()
+        (f.root / 'etc/rc.d/S95smartdns').unlink(missing_ok=True)
+        result = f.run(mode='fix')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('SmartDNS 已在配置中停用', result.stdout)
+        self.assertNotIn('smartdns enable', f.init_calls())
+        self.assertNotIn('smartdns restart', f.init_calls())
+        self.assertNotIn('127.0.0.1#6053', f.uci_now()[key])
+
     def test_running_channel_is_parsed_from_iwinfo(self):
         # 信道在 Mode 行的中间，不是行首；iwinfo 的续行也不该被当成网卡名。
         out = self.fixture.run().stdout
