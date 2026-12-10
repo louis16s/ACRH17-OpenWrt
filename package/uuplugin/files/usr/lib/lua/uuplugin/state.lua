@@ -39,29 +39,6 @@ function M.established_inodes(text, port, into)
 	return into
 end
 
--- 列出某个进程持有的 socket fd，形如 socket:[12345]。
--- 按 fd 序号扫而不是遍历 /proc/<pid>/fd：目录迭代在 nixio 里的返回约定不稳，
--- 而这里的上限 256 个描述符对这个进程远够用，代价是几百次 readlink。
-function M.socket_links(pid, readlink, limit)
-	local links = {}
-	for fd = 0, (limit or 255) do
-		local target = readlink("/proc/" .. pid .. "/fd/" .. fd)
-		if target and target:match("^socket:%[%d+%]$") then
-			links[#links + 1] = target
-		end
-	end
-	return links
-end
-
--- inodes 里有任意一个出现在 links 里，就算这个进程拥有那条连接。
-function M.owned(inodes, links)
-	for _, link in ipairs(links) do
-		local inode = link:match("%[(%d+)%]")
-		if inode and inodes[inode] then return true end
-	end
-	return false
-end
-
 -- 任意一个 pid 拥有指向 port 的 ESTABLISHED 连接。
 function M.cloud_connected(pids, tables, port, readlink)
 	local inodes = {}
@@ -71,7 +48,12 @@ function M.cloud_connected(pids, tables, port, readlink)
 	if not next(inodes) then return false end
 
 	for _, pid in ipairs(pids or {}) do
-		if M.owned(inodes, M.socket_links(pid, readlink)) then return true end
+		local path = "/proc/" .. pid .. "/fd/"
+		for fd = 0, 255 do
+			local target = readlink(path .. fd)
+			local inode = target and target:match("^socket:%[(%d+)%]$")
+			if inode and inodes[inode] then return true end
+		end
 	end
 	return false
 end

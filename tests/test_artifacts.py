@@ -39,9 +39,25 @@ class ArtifactTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('checksum mismatch', result.stderr)
 
+    def test_duplicate_checksum_entry_rejected(self):
+        checksums = self.root / 'sha256sums'
+        checksums.write_text(checksums.read_text() * 2)
+        result = self.verify()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Duplicate image checksum entry', result.stderr)
+
     def test_conflicting_ssl_providers_rejected(self):
         with (self.root / 'openwrt-asus_rt-ac42u.manifest').open('a') as stream:
             stream.write('libustream-openssl20201210 - 1\n')
         result = self.verify()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('libustream', result.stderr)
+
+    def test_excluded_ssl_provider_rejected_even_when_it_is_the_only_provider(self):
+        (self.root / 'configs/acrh17.config').write_text(
+            'CONFIG_PACKAGE_ua3f=y\n# CONFIG_PACKAGE_libustream-openssl is not set\n')
+        manifest = self.root / 'openwrt-asus_rt-ac42u.manifest'
+        manifest.write_text(manifest.read_text().replace('mbedtls', 'openssl'))
+        result = self.verify()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Excluded package installed: libustream-openssl', result.stderr)

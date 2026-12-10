@@ -61,7 +61,19 @@ jobs:
           chmod 755 overlay/usr/libexec/*
           packages=$(python3 - <<'PY'
           from pathlib import Path
-          print(' '.join(x.removeprefix('CONFIG_PACKAGE_').removesuffix('=y') for x in Path('configs/acrh17.config').read_text().splitlines() if x.startswith('CONFIG_PACKAGE_') and x.endswith('=y') and '_INCLUDE_' not in x))
+          import re
+
+          packages = []
+          for line in Path('configs/acrh17.config').read_text().splitlines():
+              if '_INCLUDE_' in line:
+                  continue
+              enabled = re.fullmatch(r'CONFIG_PACKAGE_([\w.+-]+)=y', line)
+              disabled = re.fullmatch(r'# CONFIG_PACKAGE_([\w.+-]+) is not set', line)
+              if enabled:
+                  packages.append(enabled[1])
+              elif disabled:
+                  packages.append('-' + disabled[1])
+          print(' '.join(packages))
           PY
           )
           # uuplugin 的二进制在完整构建时从上游下载，ImageBuilder 的包索引里没有
@@ -70,9 +82,11 @@ jobs:
           case " $packages " in
             *" uuplugin "*)
               # make -C imagebuilder 会切目录，ipk 必须给绝对路径。
-              ipk=$(ls "$PWD"/baseline/packages/uuplugin_*.ipk 2>/dev/null | head -1)
-              [ -n "$ipk" ] || { echo '基线产物里缺 uuplugin.ipk，请重跑一次完整构建' >&2; exit 1; }
-              packages=${packages/uuplugin/$ipk}
+              shopt -s nullglob
+              ipks=("$PWD"/baseline/packages/uuplugin_*.ipk)
+              [ "${#ipks[@]}" -eq 1 ] || { echo '基线应包含一个 uuplugin.ipk，请重跑完整构建' >&2; exit 1; }
+              packages=" $packages "
+              packages=${packages/ uuplugin / ${ipks[0]} }
               ;;
           esac
           make -C imagebuilder image PROFILE=asus_rt-ac42u PACKAGES="$packages" FILES="$PWD/overlay" 2>&1 | tee fast-build.log

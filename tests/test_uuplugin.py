@@ -168,6 +168,23 @@ procd_close_instance() { echo "CLOSE"; }
         # 没有理由继续占着。身份在上面已经写回 /etc/uu/id，删掉不会丢绑定。
         self.assertFalse(self.run_dir.exists())
 
+    def test_failed_identity_save_keeps_both_copies_for_retry(self):
+        self.run_dir.mkdir(parents=True)
+        self.id_dir.mkdir(parents=True)
+        (self.run_dir / '.sn').write_text('NEW-SN\n')
+        (self.id_dir / '.sn').write_text('OLD-SN\n')
+
+        result = self.shell('\nmv() { return 1; }\nstop_service\n')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual((self.id_dir / '.sn').read_text(), 'OLD-SN\n')
+        self.assertEqual(list(self.id_dir.iterdir()), [self.id_dir / '.sn'])
+        self.assertIn('rc=0', self.prepare().stdout)
+        self.assertEqual((self.run_dir / '.sn').read_text(), 'NEW-SN\n')
+
+        self.assertEqual(self.shell('\nstop_service\n').returncode, 0)
+        self.assertEqual((self.id_dir / '.sn').read_text(), 'NEW-SN\n')
+        self.assertFalse(self.run_dir.exists())
+
     def test_start_honours_the_enabled_flag(self):
         result = self.shell('\nstart_service\n', ENABLED='0')
         self.assertNotIn('OPEN', result.stdout)
@@ -249,19 +266,18 @@ local fd = {
 	["/proc/900/fd/4"] = "socket:[99999]",
 	["/proc/900/fd/5"] = "pipe:[7]",
 }
-local function readlink(path) return fd[path] end
-local inodes = state.established_inodes([==[%s]==], 16000)
-local links = state.socket_links("900", readlink)
-print("links=" .. #links)
-print("owned=" .. tostring(state.owned(inodes, links)))
-print("stranger=" .. tostring(state.owned(inodes, state.socket_links("901", readlink))))
-print("alive=" .. tostring(state.cloud_connected({"901", "900"}, {[==[%s]==]}, 16000, readlink)))
+local reads = 0
+local function readlink(path)
+	reads = reads + 1
+	return fd[path]
+end
+print("alive=" .. tostring(state.cloud_connected({"900"}, {[==[%s]==]}, 16000, readlink)))
+print("reads=" .. reads)
+print("stranger=" .. tostring(state.cloud_connected({"901"}, {[==[%s]==]}, 16000, readlink)))
 print("dead=" .. tostring(state.cloud_connected({"900"}, {[==[%s]==]}, 16000, function() return nil end)))
 """ % (self.TCP, self.TCP, self.TCP))
-        self.assertEqual(out['links'], '2', 'only the socket links should be collected')
-        self.assertEqual(out['owned'], 'true')
+        self.assertEqual(out['reads'], '4')
         self.assertEqual(out['stranger'], 'false')
-        # 两个 pid 里有一个持有就算连上：守护进程也可能自己建这条连接。
         self.assertEqual(out['alive'], 'true')
         self.assertEqual(out['dead'], 'false')
 

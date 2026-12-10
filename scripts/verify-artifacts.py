@@ -2,6 +2,7 @@
 """Validate the selected device's images, checksums and installed package list."""
 import hashlib
 from pathlib import Path
+import re
 import sys
 import tarfile
 
@@ -11,17 +12,27 @@ def require(condition, message):
         raise SystemExit(message)
 
 
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 p = Path(sys.argv[1])
 suffixes = ['squashfs-sysupgrade.bin'] if '--sysupgrade-only' in sys.argv else ['initramfs-uImage.itb', 'squashfs-sysupgrade.bin']
 checksums = {}
 for line in (p / 'sha256sums').read_text().splitlines():
     digest, name = line.split(maxsplit=1)
-    checksums[name.lstrip('*')] = digest
+    name = name.lstrip('*')
+    require(name not in checksums, 'Duplicate image checksum entry: ' + name)
+    checksums[name] = digest
 for suffix in suffixes:
     images = list(p.glob('*asus_rt-ac42u-' + suffix))
     require(len(images) == 1 and images[0].stat().st_size > 0, 'Missing or ambiguous image: ' + suffix)
     image = images[0]
-    require(hashlib.sha256(image.read_bytes()).hexdigest() == checksums.get(image.name),
+    require(sha256(image) == checksums.get(image.name),
             'Image checksum mismatch: ' + image.name)
     print(image.name, image.stat().st_size, 'bytes')
     if suffix == 'squashfs-sysupgrade.bin':
@@ -54,7 +65,14 @@ for name in packages:
 for line in config:
     if line.startswith('# CONFIG_PACKAGE_') and line.endswith(' is not set') and '_INCLUDE_' not in line:
         name = line.split('CONFIG_PACKAGE_', 1)[1].split()[0]
-        require(name not in packages, 'Excluded package installed: ' + name)
+        installed = name in packages
+        # OpenWrt appends the ABI date to libustream names in manifests.
+        if name.startswith('libustream-'):
+            installed = installed or any(
+                re.fullmatch(re.escape(name) + r'[0-9]+', package)
+                for package in packages
+            )
+        require(not installed, 'Excluded package installed: ' + name)
 providers = {name for name in packages if name.startswith('libustream-')}
 require(len(providers) == 1, 'Expected one libustream provider: ' + str(providers))
 print('Firmware structure, checksums and package contract verified')

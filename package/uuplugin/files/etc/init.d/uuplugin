@@ -22,7 +22,7 @@ ID_FILES=".sn .uuplugin_uuid activate_status"
 
 prepare() {
 	mkdir -p "$RUN_DIR" || return 1
-	mkdir -p "$ID_DIR" && chmod 700 "$ID_DIR"
+	mkdir -p "$ID_DIR" && chmod 700 "$ID_DIR" || return 1
 
 	# 只读区 → tmpfs。插件会 fork 同目录的 xuplugin-guardian、调用同目录的
 	# xtables-nft-multi，两者都必须在 cwd 里存在；而直接 cwd 到 overlay 会让
@@ -48,20 +48,27 @@ prepare() {
 
 	# 身份回填：tmpfs 清空后插件会重新生成身份，云端就把它当成新设备。
 	for f in $ID_FILES; do
-		[ -s "$ID_DIR/$f" ] && cp -f "$ID_DIR/$f" "$RUN_DIR/$f"
+		if [ ! -s "$RUN_DIR/$f" ] && [ -s "$ID_DIR/$f" ]; then
+			cp -f "$ID_DIR/$f" "$RUN_DIR/$f" || return 1
+		fi
 	done
 	chmod 0600 "$RUN_DIR/.sn" "$RUN_DIR/.uuplugin_uuid" 2>/dev/null
 	return 0
 }
 
 save_id() {
+	local f temporary
 	mkdir -p "$ID_DIR" || return 1
-	chmod 700 "$ID_DIR"
+	chmod 700 "$ID_DIR" || return 1
 	for f in $ID_FILES; do
-		[ -s "$RUN_DIR/$f" ] && cp -f "$RUN_DIR/$f" "$ID_DIR/$f"
+		[ -s "$RUN_DIR/$f" ] || continue
+		temporary="$(mktemp "$ID_DIR/.identity.XXXXXX")" || return 1
+		if ! cat "$RUN_DIR/$f" > "$temporary" ||
+		   ! mv -f "$temporary" "$ID_DIR/$f"; then
+			rm -f "$temporary"
+			return 1
+		fi
 	done
-	chmod 0600 "$ID_DIR/.sn" "$ID_DIR/.uuplugin_uuid" 2>/dev/null
-	return 0
 }
 
 start_service() {
@@ -85,6 +92,7 @@ start_service() {
 }
 
 stop_service() {
+	local save_status=0
 	# 守护进程是 uuplugin 自己 fork 的，procd 只持有前者；两个都收掉，
 	# 否则重新 start 时会撞上残留的 guardian。分两次调用，不依赖 killall
 	# 是否接受多个进程名。
@@ -96,11 +104,13 @@ stop_service() {
 
 	# 关机与 sysupgrade 之前把身份写回持久层：用户重新绑定时插件会把新 UUID
 	# 写进 tmpfs，不回写的话下次启动又被旧值覆盖回去。必须在删运行目录之前。
-	save_id
-
-	# 运行目录是 tmpfs，三个二进制副本加起来约 6.5 MB，都是 RAM。服务停着的时候
-	# 没有理由继续占着它们；下次 start 会从只读区重新复制。
-	rm -rf "$RUN_DIR"
+	if save_id; then
+		rm -rf "$RUN_DIR"
+		logger -t uuplugin "stopped, identity saved, runtime copy released"
+	else
+		logger -t uuplugin "identity save failed, retaining $RUN_DIR"
+		save_status=1
+	fi
 
 	# 插件建的 6 张表不属于 fw4，nftables 不会随防火墙重载清理掉它们。
 	for t in ip ip6; do
@@ -109,7 +119,7 @@ stop_service() {
 		done
 	done
 
-	logger -t uuplugin "stopped, identity saved, runtime copy released, nft tables cleaned"
+	return "$save_status"
 }
 
 # 不注册 network reload 触发器：fw4/network 重载很频繁，跟着重启会反复断开

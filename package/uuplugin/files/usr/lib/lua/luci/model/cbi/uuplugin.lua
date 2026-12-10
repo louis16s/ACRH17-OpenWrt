@@ -59,7 +59,12 @@ local function api_probe()
 
 	local response = table.concat(parts)
 	local header = response:find("\r\n\r\n", 1, true)
-	return header and response:sub(header + 4) or ""
+	local status = tonumber(response:match("^HTTP/%d+%.%d+ (%d%d%d)%s"))
+	if not header or not status or status < 200 or status >= 300 then
+		return nil
+	end
+	local body = trim(response:sub(header + 4))
+	return body ~= "" and body or nil
 end
 
 local pids = {}
@@ -70,7 +75,7 @@ local running = #pids > 0
 
 local sn_live, sn_saved = read_pair(".sn")
 local sn = sn_live ~= "" and sn_live or sn_saved
-local activated = select(1, read_pair("activate_status"))
+local activated = readfile(RUN_DIR .. "/activate_status")
 local version = readfile(BIN_DIR .. "/uu.conf"):match("version=([^\r\n%s]+)") or ""
 
 -- 进程没起来时这两项必然是否定的，就别去连本地端口（connect 要等 1 秒超时）、

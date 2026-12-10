@@ -9,7 +9,8 @@ from pathlib import Path
 def signature():
     files = [Path('sources.env'), Path('configs/acrh17.config')]
     files += sorted(Path('scripts').glob('patch-*.py'))
-    files += [Path('scripts/prepare.sh'), Path('package/uuplugin/Makefile')]
+    files += [Path('scripts/prepare.sh')]
+    files += sorted(p for p in Path('package').rglob('*') if p.is_file())
     return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
 if __name__ == '__main__':

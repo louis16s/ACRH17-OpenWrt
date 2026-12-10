@@ -207,17 +207,14 @@ jobs:
           cp -R openwrt/bin/targets/ipq40xx/generic/. artifacts/
           mkdir -p fast-base/packages
           cp openwrt/bin/targets/ipq40xx/generic/*imagebuilder*.tar.zst fast-base/
-          # uuplugin 不在 ImageBuilder 的包索引里（二进制是构建时从上游取的），
-          # 把编好的 ipk 一并放进基线，快速打包才能装出同样的插件。只有带这个
-          # 包的变体才有 ipk：另外三个分支的配置里没有它，无条件 cp 会让它们
-          # 在通配符不匹配时直接失败（上一次矩阵构建就是这么挂的）。
-          ipk=$(ls openwrt/bin/packages/*/*/uuplugin_*.ipk 2>/dev/null | head -n 1 || true)
-          if [ -n "$ipk" ]; then
-            cp "$ipk" fast-base/packages/
-            echo "baseline carries $(basename "$ipk")"
-          else
-            echo 'no uuplugin in this variant; baseline keeps the ImageBuilder index only'
+          # ImageBuilder installs the locally built UU package from its baseline.
+          shopt -s nullglob
+          uu_packages=(openwrt/bin/packages/*/*/uuplugin_*.ipk)
+          if [ "${#uu_packages[@]}" -ne 1 ]; then
+            echo 'Expected exactly one built uuplugin package' >&2
+            exit 1
           fi
+          cp "${uu_packages[0]}" fast-base/packages/
           python3 scripts/fast-base.py stamp fast-base
 
       - name: Upload firmware
@@ -247,7 +244,7 @@ jobs:
 
   release:
     name: Publish .bin firmware release
-    needs: build
+    needs: [resolve, build]
     if: needs.build.result == 'success'
     permissions:
       contents: write
@@ -263,49 +260,62 @@ jobs:
       - name: Publish sysupgrade binaries
         env:
           GH_TOKEN: ${{ github.token }}
+          BUILD_MATRIX: ${{ needs.resolve.outputs.matrix }}
+          VERSION_STAMP: ${{ needs.resolve.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p release-assets
           shopt -s nullglob
-          for artifact in release-input/RT-ACRH17-*; do
-            [ -d "$artifact" ] || continue
-            variant=${artifact##*/RT-ACRH17-}
-            run_id_suffix="-${GITHUB_RUN_ID}"
-            variant="${variant%"$run_id_suffix"}"
-            for image in "$artifact"/*.bin; do
-              [ -f "$image" ] || continue
-              cp "$image" "release-assets/${variant}-$(basename "$image")"
-            done
-          done
-          mapfile -d '' assets < <(find release-assets -type f -name '*.bin' -print0 | sort -z)
-          [ "${#assets[@]}" -eq 2 ] || {
-            printf 'Expected two sysupgrade .bin files, found %s\n' "${#assets[@]}" >&2
-            find release-input -maxdepth 3 -type f -print >&2
-            exit 1
-          }
+          variants="$(jq -er '.include[] | [.id, .sha] | @tsv' <<< "$BUILD_MATRIX")"
+          assets=()
+          while IFS=$'\t' read -r variant sha; do
+            artifact="release-input/RT-ACRH17-${variant}-${GITHUB_RUN_ID}"
+            images=("$artifact"/*-asus_rt-ac42u-squashfs-sysupgrade.bin)
+            if [ "${#images[@]}" -ne 1 ]; then
+              echo "Expected one RT-ACRH17 sysupgrade image for $variant" >&2
+              exit 1
+            fi
+            if [ "$(cat "$artifact/project-commit.txt")" != "$sha" ]; then
+              echo "Firmware source commit mismatch for $variant" >&2
+              exit 1
+            fi
+            filename="$(basename "${images[0]}")"
+            expected="$(awk -v name="$filename" '$2 == name || $2 == "*" name { print $1 }' "$artifact/sha256sums")"
+            actual="$(sha256sum -- "${images[0]}")"
+            if [ "$expected" != "${actual%% *}" ]; then
+              echo "Firmware checksum mismatch for $variant" >&2
+              exit 1
+            fi
+            destination="release-assets/${variant}-${filename}"
+            cp "${images[0]}" "$destination"
+            assets+=("$destination")
+          done <<< "$variants"
           (cd release-assets && sha256sum -- *.bin > sha256sums)
           assets+=(release-assets/sha256sums)
-          # Every variant of a run shares one version stamp; the first file is
-          # enough to name it, and each image still carries its own revision.
-          stamp="$(sed -n 's/^version=//p' "$(find release-input -name version.txt -print -quit)")"
           tag="build-${GITHUB_RUN_ID}"
           title="RT-ACRH17 firmware build ${GITHUB_RUN_ID}"
           cat > release-notes.md <<EOF
           Automated OpenWrt 24.10 / ImmortalWrt 24.10 RT-ACRH17 matrix build.
 
-          Firmware version: ${stamp:-unknown}
+          Build timestamp (UTC+8): ${VERSION_STAMP}
 
           Only sysupgrade .bin images are attached; use the matching initramfs artifact for first RAM-boot testing when supported by the installed OpBoot version. No ART, EEPROM, Factory, calibration, or bootloader data is included or modified.
           EOF
-          # Assets upload one by one after the release row exists, so a failed or
-          # cancelled upload would leave a partial release visible, and a re-run
-          # would then stop on the tag that attempt left behind.
-          gh release delete "$tag" --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" 2>/dev/null || true
-          gh release create "$tag" "${assets[@]}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "$title" \
-            --notes-file release-notes.md \
-            --draft
+          # Resume a partial draft without deleting the release or its tag.
+          if draft="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"; then
+            if [ "$draft" = false ]; then
+              echo "Release $tag is already published"
+              exit 0
+            fi
+            [ "$draft" = true ]
+          else
+            gh release create "$tag" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "$title" \
+              --notes-file release-notes.md \
+              --draft
+          fi
+          gh release upload "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
