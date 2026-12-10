@@ -3,9 +3,20 @@
 iface="$(uci -q get acrh17.settings.usbwan_interface)"
 [ -n "$iface" ] || iface=usbwan
 
-case "$iface" in ''|*[!A-Za-z0-9_-]*) echo 'Invalid USB WAN interface'; exit 1;; esac
-[ "$iface" != wan ] || { echo 'USB WAN must differ from campus WAN'; exit 1; }
-uci -q get "network.$iface" >/dev/null || { echo 'USB WAN is not configured'; exit 1; }
+case "$iface" in
+	-*|*[!A-Za-z0-9_-]*)
+		echo 'Invalid USB WAN interface name' >&2
+		exit 1
+		;;
+	lan|loopback|wan|wan6)
+		echo 'Choose a dedicated USB WAN interface' >&2
+		exit 1
+		;;
+esac
+[ "$(uci -q get "network.$iface")" = interface ] || {
+	echo 'USB WAN logical interface is not configured' >&2
+	exit 1
+}
 ifdown "$iface" || exit 1
 sleep 2
 ifup "$iface"

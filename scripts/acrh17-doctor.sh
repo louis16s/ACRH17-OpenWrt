@@ -94,17 +94,17 @@ fixed() {
 	printf '[FIX ] %s\n' "$1"
 }
 
-# trouble <问题> <修复命令>：check 只报告并给出命令，fix 直接执行；执行成功算已修复，
+# trouble <问题> <修复命令> [手动操作说明]：check 只报告，fix 执行命令。
 # 失败仍然计为失败，避免「修了但还是坏的」被当成通过。
 trouble() {
 	if [ "$MODE" = fix ]; then
 		if eval "$2" >/dev/null 2>&1; then
 			fixed "$1"
 		else
-			fail "$1（自动修复失败，请手动执行: $2）"
+			fail "$1（自动修复失败。${3:-手动执行: $2}）"
 		fi
 	else
-		fail "$1（修复命令: $2）"
+		fail "$1（${3:-修复命令: $2}）"
 	fi
 }
 
@@ -323,9 +323,13 @@ group_services() {
 	section '服务开关'
 
 	# /etc/rc.d 不在任何 keep.d 条目里，每次升级都会复位；watchcat 复活后会按
-	# 8.8.8.8 每 6 小时探测并在失败时强制重启，所以这三个必须一直是关的。
+	# 8.8.8.8 每 6 小时探测并在失败时强制重启。mwan3 可能是用户主动配置的上联。
 	for svc in watchcat ddns mwan3; do
 		if svc_enabled "$svc"; then
+			if [ "$svc" = mwan3 ]; then
+				info 'mwan3 已启用，保留现有多 WAN 服务'
+				continue
+			fi
 			trouble "${svc} 被重新启用了（升级会复位 /etc/rc.d）" \
 				"[ -x ${ROOT}/etc/init.d/${svc} ] && ${ROOT}/etc/init.d/${svc} disable && ${ROOT}/etc/init.d/${svc} stop"
 		elif [ -x "${ROOT}/etc/init.d/$svc" ]; then
@@ -461,8 +465,9 @@ group_network() {
 	else
 		# $s 要在 eval 时才展开，所以这条修复命令必须保持单引号。
 		# shellcheck disable=SC2016
-		dns_fix='for s in 127.0.0.1#6053 223.5.5.5 119.29.29.29 114.114.114.114 /scau.edu.cn/202.116.160.33; do uci -q add_list dhcp.@dnsmasq[0].server="$s"; done && uci -q commit dhcp && ${ROOT}/etc/init.d/dnsmasq restart'
-		trouble "dnsmasq 缺少这些服务器:${missing}" "$dns_fix"
+		dns_fix='(set -f; for s in $missing; do uci -q add_list "dhcp.@dnsmasq[0].server=$s" || exit 1; done) && uci -q commit dhcp && "${ROOT}/etc/init.d/dnsmasq" restart'
+		trouble "dnsmasq 缺少这些服务器:${missing}" "$dns_fix" \
+			'可运行诊断脚本的 fix 模式，或在 LuCI 的 DHCP/DNS 设置中补齐上游服务器'
 	fi
 	if has_word "$(uget dhcp.@dnsmasq[0].rebind_domain)" scau.edu.cn; then
 		ok '解析结果豁免名单含 scau.edu.cn'
@@ -484,8 +489,10 @@ group_network() {
 		fi
 	fi
 
-	# mwan3：只在这个变体上检查策略路由的关键项，且服务本身是关的，改配置没有立即影响。
-	if [ -f "${ROOT}/etc/config/mwan3" ]; then
+	# 只对停用中的 mwan3 检查和恢复项目默认策略。
+	if svc_enabled mwan3 || cmd_running '[/]usr/sbin/mwan3'; then
+		info '保留运行中的 mwan3 策略和探测目标'
+	elif [ -f "${ROOT}/etc/config/mwan3" ]; then
 		mmx="$(uget mwan3.globals.mmx_mask)"
 		if [ "$mmx" = 0x3f000000 ]; then
 			ok 'mwan3 mmx_mask=0x3f000000（避开 UA3F 的低 16 位）'
@@ -505,19 +512,22 @@ group_network() {
 		probes="$(uget acrh17.settings.mwan3_probe_ip)"
 		for msec in $(uget acrh17.settings.mwan3_interface); do
 			uci -q show "mwan3.${msec}" >/dev/null 2>&1 || continue
-			[ "$(uget "mwan3.${msec}.family")" = ipv6 ] && continue
 			family="$(uget "mwan3.${msec}.family")"
+			[ "$family" = ipv6 ] && continue
 			track="$(uget "mwan3.${msec}.track_ip")"
 			[ "$family" = ipv4 ] || warn "mwan3.${msec}.family=${family:-未设}"
 			missing=''
 			for target in $probes; do
 				has_word "$track" "$target" || missing="${missing} ${target}"
 			done
+			# Expand UCI values only after eval has parsed the fixed command.
+			# shellcheck disable=SC2016
 			[ -z "$missing" ] || trouble "mwan3.${msec} 缺少探测目标:${missing}" \
-				"for ip in ${probes}; do uci -q add_list mwan3.${msec}.track_ip=\"\$ip\"; done && uci -q commit mwan3"
+				'(set -f; for ip in $missing; do uci -q add_list "mwan3.${msec}.track_ip=$ip" || exit 1; done) && uci -q commit mwan3' \
+				"可运行诊断脚本的 fix 模式，或在 LuCI 的 mwan3 接口 ${msec} 中补齐探测地址"
 		done
 	else
-		info '这是单 WAN 变体（没有 /etc/config/mwan3），跳过 mwan3 检查'
+		info '没有 /etc/config/mwan3，跳过 mwan3 检查'
 	fi
 
 	# TurboACC 的运行时补丁在 UA3F 或 mwan3 启用时强制关掉三种卸载。补丁在镜像里

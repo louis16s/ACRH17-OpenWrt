@@ -413,6 +413,56 @@ class DoctorTestCase(unittest.TestCase):
         f.save_uci()
 
 
+class IPv6MigrationTests(DoctorTestCase):
+    def run_migration(self, fail_firewall=False):
+        script = ROOT / 'files/etc/uci-defaults/91-acrh17-ipv6'
+        wrapper = """
+uci() {
+    if [ "$FAIL_FIREWALL" = 1 ] && [ "$*" = '-q commit firewall' ]; then
+        return 1
+    fi
+    command uci "$@"
+}
+. "$1"
+"""
+        env = dict(os.environ, PATH=str(self.fixture.bin) + os.pathsep + os.environ['PATH'],
+                   FAIL_FIREWALL=str(int(fail_firewall)))
+        return subprocess.run(['sh', '-c', wrapper, 'migration', str(script)],
+                              env=env, capture_output=True, text=True)
+
+    def seed_legacy(self, proto='none'):
+        self.fixture.uci.update({
+            'network.wan6.proto': proto,
+            'network.wan6.auto': '0',
+            'network.lan.ip6assign': '0',
+            'firewall.@defaults[0].disable_ipv6': '1',
+            'dhcp.lan.ra': 'disabled',
+            'dhcp.lan.dhcpv6': 'disabled',
+            'dhcp.lan.ndp': 'disabled',
+            'dhcp.lan.ra_flags': 'none',
+        })
+        self.fixture.save_uci()
+
+    def test_retry_finishes_after_partial_commit(self):
+        self.seed_legacy()
+        marker = 'acrh17.settings.ipv6_migration_pending'
+        self.assertNotEqual(self.run_migration(fail_firewall=True).returncode, 0)
+        self.assertEqual(self.fixture.uci_now()[marker], '1')
+        self.assertEqual(self.run_migration().returncode, 0)
+        state = self.fixture.uci_now()
+        self.assertNotIn(marker, state)
+        self.assertEqual(state['network.wan6.proto'], 'dhcpv6')
+        self.assertNotIn('firewall.@defaults[0].disable_ipv6', state)
+        self.assertEqual(self.run_migration().returncode, 0)
+        self.assertEqual(self.fixture.uci_now(), state)
+
+    def test_custom_uplink_is_preserved(self):
+        self.seed_legacy(proto='static')
+        before = self.fixture.uci_now()
+        self.assertEqual(self.run_migration().returncode, 0)
+        self.assertEqual(self.fixture.uci_now(), before)
+
+
 class DetectionTests(DoctorTestCase):
     def test_healthy_device_passes(self):
         result = self.fixture.run()
@@ -442,6 +492,25 @@ class DetectionTests(DoctorTestCase):
         result = self.fixture.run('--expect-stamp', '20260101-0000')
         self.assertEqual(result.returncode, 1)
         self.assertIn('期望 20260101-0000', result.stdout)
+
+    def test_fix_preserves_enabled_multi_wan(self):
+        f = self.fixture
+        (f.root / 'etc/rc.d/S95mwan3').symlink_to(f.root / 'etc/init.d/mwan3')
+        f.uci['mwan3.wan.track_ip'] = '192.0.2.1'
+        f.save_uci()
+        result = f.run(mode='fix')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn('mwan3 disable', f.init_calls())
+        self.assertEqual(f.uci_now()['mwan3.wan.track_ip'], '192.0.2.1')
+
+    def test_fix_only_adds_missing_mwan3_probes(self):
+        f = self.fixture
+        f.uci['mwan3.wan.track_ip'] = '192.0.2.1 223.5.5.5'
+        f.save_uci()
+        result = f.run(mode='fix')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(f.uci_now()['mwan3.wan.track_ip'].split(),
+                         ['192.0.2.1', '223.5.5.5', '119.29.29.29', '114.114.114.114'])
 
     def test_lan_address_is_reported_not_rewritten(self):
         self.fixture.uci['network.lan.ipaddr'] = '10.0.0.1'
@@ -637,8 +706,7 @@ class DoctorSyncTests(unittest.TestCase):
         self.assertIn(guard, patch)
 
     def test_dnsmasq_expectations_match_the_uci_defaults(self):
-        fix = re.search(r"for s in ([^;]*); do uci -q add_list dhcp", self.doctor).group(1)
-        entries = fix.split()
+        entries = re.search(r"for entry in ([^;]*); do", self.doctor).group(1).replace("'", "").split()
         self.assertIn('/scau.edu.cn/202.116.160.33', self.defaults)
         for entry in entries:
             self.assertIn(entry, self.defaults, entry)
