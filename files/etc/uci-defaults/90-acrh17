@@ -32,9 +32,11 @@ uci -q set system.@system[0].hostname='DESKTOP-ACRH17'
 uci -q set system.@system[0].zonename='Asia/Shanghai'
 uci -q set system.@system[0].timezone='CST-8'
 # config_generate wipes system.ntp and seeds four openwrt.pool.ntp.org entries
-# before uci-defaults runs, so appending would leave seven servers on every
+# before uci-defaults runs, so appending would leave redundant servers on every
 # first boot with the unreachable foreign pool tried first.
 uci -q delete system.ntp.server
+# Bootstrap time before DoH certificate checks on devices without an RTC.
+uci -q add_list system.ntp.server='120.25.108.11'
 uci -q add_list system.ntp.server='ntp.aliyun.com'
 uci -q add_list system.ntp.server='ntp.tencent.com'
 uci -q add_list system.ntp.server='pool.ntp.org'
@@ -42,19 +44,40 @@ uci -q set luci.main.mediaurlbase='/luci-static/footstrap'
 uci -q set dhcp.@dnsmasq[0].noresolv='1'
 uci -q set dhcp.@dnsmasq[0].strictorder='1'
 uci -q delete dhcp.@dnsmasq[0].server
-# Prefer SmartDNS while healthy, but retain direct IPv4 fallbacks for boot and
-# captive-portal recovery when SmartDNS is stopped or not yet reachable.
 uci -q add_list dhcp.@dnsmasq[0].server='127.0.0.1#6053'
-uci -q add_list dhcp.@dnsmasq[0].server='223.5.5.5'
-uci -q add_list dhcp.@dnsmasq[0].server='119.29.29.29'
-uci -q add_list dhcp.@dnsmasq[0].server='114.114.114.114'
-# Campus-internal names (mavis.scau.edu.cn and friends) only exist in the
-# campus resolver, and they answer with RFC1918 addresses that dnsmasq's
-# rebinding protection would otherwise discard. Send that one zone to the
-# campus DNS and exempt it from the check; keep the protection for everything
-# else.
-uci -q add_list dhcp.@dnsmasq[0].server='/scau.edu.cn/202.116.160.33'
-uci -q add_list dhcp.@dnsmasq[0].rebind_domain='scau.edu.cn'
+# Prevent SmartDNS from importing DHCP-provided resolvers.
+uci -q set dhcp.@dnsmasq[0].resolvfile='/dev/null'
+# fw4 implements both transports on both distributions.
+uci -q set dhcp.@dnsmasq[0].dns_redirect='0'
+uci -q set firewall.lan_dns=redirect
+uci -q set firewall.lan_dns.name='LAN DNS'
+uci -q set firewall.lan_dns.src='lan'
+uci -q set firewall.lan_dns.proto='tcp udp'
+uci -q set firewall.lan_dns.src_dport='53'
+uci -q set firewall.lan_dns.dest_port='53'
+uci -q set firewall.lan_dns.family='any'
+uci -q set firewall.lan_dns.target='DNAT'
+uci -q set firewall.no_plain_dns=rule
+uci -q set firewall.no_plain_dns.dest='wan'
+uci -q set firewall.no_plain_dns.proto='tcp udp'
+uci -q set firewall.no_plain_dns.dest_port='53'
+uci -q set firewall.no_plain_dns.target='REJECT'
+uci -q set firewall.no_direct_smartdns=rule
+uci -q set firewall.no_direct_smartdns.src='lan'
+uci -q set firewall.no_direct_smartdns.proto='tcp udp'
+uci -q set firewall.no_direct_smartdns.dest_port='6053'
+uci -q set firewall.no_direct_smartdns.target='REJECT'
+
+# Enrol the first SSH public key through LuCI.
+uci -q set dropbear.@dropbear[0].Interface='lan'
+uci -q set dropbear.@dropbear[0].PasswordAuth='off'
+uci -q set dropbear.@dropbear[0].RootPasswordAuth='off'
+uci -q commit dropbear
+uci -q set uhttpd.main.listen_http='192.168.5.1:80'
+uci -q set uhttpd.main.listen_https='192.168.5.1:443'
+uci -q set uhttpd.main.redirect_https='1'
+uci -q set uhttpd.defaults.commonname='192.168.5.1'
+uci -q commit uhttpd
 uci -q set smartdns.@smartdns[0].enabled='1'
 uci -q set smartdns.@smartdns[0].port='6053'
 uci -q set smartdns.@smartdns[0].auto_set_dnsmasq='0'
@@ -66,26 +89,21 @@ uci -q set smartdns.@smartdns[0].cache_persist='0'
 # dnsmasq uses the IPv4 loopback to reach SmartDNS, including for AAAA queries.
 uci -q set smartdns.@smartdns[0].ipv6_server='0'
 uci -q set smartdns.@smartdns[0].dualstack_ip_selection='0'
-uci -q set smartdns.tencent_primary='server'
-uci -q set smartdns.tencent_primary.enabled='1'
-uci -q set smartdns.tencent_primary.type='udp'
-uci -q set smartdns.tencent_primary.ip='119.29.29.29'
-uci -q set smartdns.tencent_primary.port='53'
-uci -q set smartdns.tencent_secondary='server'
-uci -q set smartdns.tencent_secondary.enabled='1'
-uci -q set smartdns.tencent_secondary.type='udp'
-uci -q set smartdns.tencent_secondary.ip='119.28.28.28'
-uci -q set smartdns.tencent_secondary.port='53'
-uci -q set smartdns.aliyun_primary='server'
-uci -q set smartdns.aliyun_primary.enabled='1'
-uci -q set smartdns.aliyun_primary.type='udp'
-uci -q set smartdns.aliyun_primary.ip='223.5.5.5'
-uci -q set smartdns.aliyun_primary.port='53'
-uci -q set smartdns.aliyun_secondary='server'
-uci -q set smartdns.aliyun_secondary.enabled='1'
-uci -q set smartdns.aliyun_secondary.type='udp'
-uci -q set smartdns.aliyun_secondary.ip='223.6.6.6'
-uci -q set smartdns.aliyun_secondary.port='53'
+# Use numeric endpoints for cold boot, with explicit TLS names and HTTP hosts.
+while uci -q delete 'smartdns.@server[0]'; do :; done
+add_doh() {
+    uci -q set "smartdns.$1=server"
+    uci -q set "smartdns.$1.enabled=1"
+    uci -q set "smartdns.$1.type=https"
+    uci -q set "smartdns.$1.ip=https://$2/dns-query"
+    uci -q set "smartdns.$1.host_name=$3"
+    uci -q set "smartdns.$1.http_host=$3"
+    uci -q set "smartdns.$1.tls_host_verify=$3"
+    uci -q set "smartdns.$1.fallback=$4"
+}
+add_doh tencent_doh_primary 1.12.12.12 doh.pub 0
+add_doh aliyun_doh_primary 223.5.5.5 dns.alidns.com 1
+add_doh aliyun_doh_secondary 223.6.6.6 dns.alidns.com 1
 uci -q set ua3f.enabled.enabled='1'
 # L3 rewrite. The TTL and the timestamp option are both rewritten on the SYN
 # only -- the nft rule queues just "tcp flags syn" -- so the per-packet cost
@@ -111,8 +129,7 @@ uci -q commit smartdns
 uci -q commit ua3f
 /etc/init.d/smartdns enable
 /etc/init.d/smartdns start
-# Reload dnsmasq after SmartDNS is listening so it picks up the local resolver
-# and keeps the direct IPv4 servers as a runtime fallback.
+# Reload dnsmasq after SmartDNS is listening so it picks up the local resolver.
 /etc/init.d/dnsmasq restart
 /etc/init.d/firewall reload
 /etc/init.d/ua3f enable

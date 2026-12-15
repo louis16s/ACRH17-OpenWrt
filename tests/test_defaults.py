@@ -51,6 +51,37 @@ class DefaultsTests(unittest.TestCase):
         self.assertIn("uci -q set smartdns.@smartdns[0].port='6053'", text)
         self.assertIn("uci -q set smartdns.@smartdns[0].ipv6_server='0'", text)
 
+    def test_fresh_install_hardening(self):
+        text = (ROOT / 'files/etc/uci-defaults/90-acrh17').read_text()
+        body = text[text.index("uci -q set network.lan.ipaddr="):text.index("uci -q set ua3f.enabled")]
+        mock = """uci() {
+    case "$2" in
+        delete) return 1 ;;
+        set|add_list) echo "$3" ;;
+    esac
+}
+passwd() { cat >/dev/null; }
+"""
+        lines = subprocess.run(['sh', '-c', mock + body], check=True,
+                               capture_output=True, text=True).stdout.splitlines()
+        for setting in ('dropbear.@dropbear[0].Interface=lan',
+                        'dropbear.@dropbear[0].PasswordAuth=off',
+                        'dropbear.@dropbear[0].RootPasswordAuth=off',
+                        'uhttpd.main.listen_https=192.168.5.1:443',
+                        'uhttpd.main.redirect_https=1',
+                        'firewall.lan_dns.proto=tcp udp',
+                        'firewall.lan_dns.target=DNAT',
+                        'firewall.no_plain_dns.dest=wan',
+                        'firewall.no_plain_dns.target=REJECT',
+                        'firewall.no_direct_smartdns.dest_port=6053'):
+            self.assertIn(setting, lines)
+        for name, host, fallback in (('tencent_doh_primary', 'doh.pub', 0),
+                                     ('aliyun_doh_primary', 'dns.alidns.com', 1),
+                                     ('aliyun_doh_secondary', 'dns.alidns.com', 1)):
+            self.assertIn(f'smartdns.{name}.type=https', lines)
+            self.assertIn(f'smartdns.{name}.tls_host_verify={host}', lines)
+            self.assertIn(f'smartdns.{name}.fallback={fallback}', lines)
+
     def test_each_existing_uplink_receives_all_probe_targets(self):
         text = (ROOT / 'files/etc/uci-defaults/90-acrh17').read_text()
         block = text.split('if [ -x /etc/init.d/mwan3 ]; then\n', 1)[1].split('\nfi\n', 1)[0]
@@ -89,6 +120,7 @@ esac
                                 text=True, capture_output=True, check=True)
         self.assertEqual(result.stdout.splitlines(), [
             'DELETE system.ntp.server',
+            'system.ntp.server=120.25.108.11',
             'system.ntp.server=ntp.aliyun.com',
             'system.ntp.server=ntp.tencent.com',
             'system.ntp.server=pool.ntp.org',
