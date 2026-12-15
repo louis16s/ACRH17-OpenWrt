@@ -456,8 +456,6 @@ group_network() {
 		fi
 	done
 
-	# dnsmasq 是 LAN 的 DNS 入口，SmartDNS 在 6053 做后端；直连 IPv4 服务器是
-	# SmartDNS 没起来时的回退，校园内网域名必须交给校园 DNS 解析。
 	dns_servers="$(uget dhcp.@dnsmasq[0].server)"
 	if [ "$(uget dhcp.@dnsmasq[0].noresolv)" = 1 ]; then
 		ok 'dnsmasq 不读上游 resolv.conf'
@@ -465,27 +463,15 @@ group_network() {
 		trouble 'dhcp.@dnsmasq[0].noresolv 不是 1' \
 			"uci -q set dhcp.@dnsmasq[0].noresolv=1 && uci -q commit dhcp && ${ROOT}/etc/init.d/dnsmasq restart"
 	fi
-	missing=''
-	for entry in '127.0.0.1#6053' 223.5.5.5 119.29.29.29 114.114.114.114 '/scau.edu.cn/202.116.160.33'; do
-		if [ "$entry" = '127.0.0.1#6053' ] && [ "$(uget 'smartdns.@smartdns[0].enabled')" = 0 ]; then
-			continue
+	if [ "$(uget 'smartdns.@smartdns[0].enabled')" != 0 ]; then
+		if [ "$dns_servers" = '127.0.0.1#6053' ]; then
+			ok 'dnsmasq 仅使用本机 SmartDNS'
+		elif [ -z "$dns_servers" ]; then
+			trouble 'dnsmasq 缺少本机 SmartDNS' \
+				"uci -q add_list dhcp.@dnsmasq[0].server='127.0.0.1#6053' && uci -q commit dhcp && ${ROOT}/etc/init.d/dnsmasq restart"
+		else
+			fail 'dnsmasq 存在自定义上游，请检查明文 DNS 回退风险'
 		fi
-		has_word "$dns_servers" "$entry" || missing="${missing} ${entry}"
-	done
-	if [ -z "$missing" ]; then
-		ok 'dnsmasq 服务器列表符合当前配置'
-	else
-		# $s 要在 eval 时才展开，所以这条修复命令必须保持单引号。
-		# shellcheck disable=SC2016
-		dns_fix='(set -f; for s in $missing; do uci -q add_list "dhcp.@dnsmasq[0].server=$s" || exit 1; done) && uci -q commit dhcp && "${ROOT}/etc/init.d/dnsmasq" restart'
-		trouble "dnsmasq 缺少这些服务器:${missing}" "$dns_fix" \
-			'可运行诊断脚本的 fix 模式，或在 LuCI 的 DHCP/DNS 设置中补齐上游服务器'
-	fi
-	if has_word "$(uget dhcp.@dnsmasq[0].rebind_domain)" scau.edu.cn; then
-		ok '解析结果豁免名单含 scau.edu.cn'
-	else
-		trouble 'dnsmasq 的 rebind_domain 里没有 scau.edu.cn（校园域名会被重绑定保护丢掉）' \
-			"uci -q add_list dhcp.@dnsmasq[0].rebind_domain=scau.edu.cn && uci -q commit dhcp && ${ROOT}/etc/init.d/dnsmasq restart"
 	fi
 
 	# 校园 WAN：能不能上网取决于校园网，这里只报告，不算失败。

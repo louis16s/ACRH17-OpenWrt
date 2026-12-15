@@ -31,12 +31,14 @@
 
 | 设置 | 默认值 |
 | --- | --- |
-| LuCI 地址 | `http://192.168.5.1` |
+| LuCI 地址 | `https://192.168.5.1` |
 | 用户名 / 密码 | `root` / `password` |
 | 2.4 GHz Wi-Fi | `ACRH17-2.4G`，WPA2-PSK 密码 `password` |
 | 5 GHz Wi-Fi | `ACRH17-5G`，WPA2-PSK 密码 `password` |
 | 无线国家码 | `AU` |
 | 时区 | `Asia/Shanghai`（UTC+8） |
+
+首次安装使用自签名 HTTPS 证书。SSH 仅限 LAN 密钥登录，请先在 LuCI 系统管理中添加自己的公钥。保留配置升级沿用原有设置。
 
 默认密码仅用于首次配置。联网前请修改路由器管理密码和 Wi-Fi 密码，并按所在地调整无线国家码。
 
@@ -81,7 +83,7 @@ MBIM 调制解调器应选择 LuCI 的 MBIM 协议并填写运营商提供的 AP
 
 - **UA3F**：默认启用，提供 User-Agent 改写。它不解密 HTTPS；验证改写时使用 HTTP 请求。出现网站或认证兼容问题时，可先在 LuCI 中关闭 UA3F 对比。
 - **UU 加速器**：插件默认启用；第一次使用先在 UU 手机 App 中添加并绑定路由器，再查看「服务 → UU 加速器」中的状态和远程开机指引。该页面提供指引与运行状态，不替代 UU App 的绑定操作。
-- **SmartDNS**：本机监听 `6053`，dnsmasq 将查询转发给 SmartDNS，并保留直接 DNS 回退。上游地址可在「服务 → SmartDNS」修改。
+- **SmartDNS**：本机监听 `6053`，dnsmasq 将查询转发给 SmartDNS，使用腾讯 DoH 和阿里 DoH 备用。防火墙接管 LAN 的 TCP/UDP 53，禁止路由器向 WAN 发送明文 DNS。加密上游不可用时解析会失败，校园专用域名可能无法解析。上游地址可在「服务 → SmartDNS」修改。
 - **p910nd**：默认关闭。连接打印机后，在 LuCI 选择实际设备并启用；客户端使用 RAW/AppSocket，默认 TCP 端口为 `9100`。
 - **watchcat 和 DDNS**：已包含但默认关闭。完成相应配置后再启用。
 
