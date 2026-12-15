@@ -42,9 +42,7 @@ UCI = {
     'firewall.@defaults[0].flow_offloading_hw': '0',
     'dhcp.@dnsmasq[0].noresolv': '1',
     'dhcp.@dnsmasq[0].strictorder': '1',
-    'dhcp.@dnsmasq[0].server': ('127.0.0.1#6053 223.5.5.5 119.29.29.29 '
-                                '114.114.114.114 /scau.edu.cn/202.116.160.33'),
-    'dhcp.@dnsmasq[0].rebind_domain': 'scau.edu.cn',
+    'dhcp.@dnsmasq[0].server': '127.0.0.1#6053',
     'mwan3.globals.mmx_mask': '0x3f000000',
     'mwan3.wan6.enabled': '0',
     'mwan3.wanb6.enabled': '0',
@@ -570,7 +568,7 @@ class DetectionTests(DoctorTestCase):
         f = self.fixture
         f.uci['smartdns.@smartdns[0].enabled'] = '0'
         key = 'dhcp.@dnsmasq[0].server'
-        f.uci[key] = f.uci[key].replace('127.0.0.1#6053 ', '')
+        f.uci[key] = '192.0.2.1'
         f.save_uci()
         (f.root / 'etc/rc.d/S95smartdns').unlink(missing_ok=True)
         result = f.run(mode='fix')
@@ -733,12 +731,10 @@ class DoctorSyncTests(unittest.TestCase):
         self.assertIn(guard, patch)
 
     def test_dnsmasq_expectations_match_the_uci_defaults(self):
-        entries = re.search(r"for entry in ([^;]*); do", self.doctor).group(1).replace("'", "").split()
-        self.assertIn('/scau.edu.cn/202.116.160.33', self.defaults)
-        for entry in entries:
-            self.assertIn(entry, self.defaults, entry)
-        self.assertIn("uci -q add_list dhcp.@dnsmasq[0].rebind_domain='scau.edu.cn'",
-                      self.defaults)
+        servers = re.findall(r"add_list dhcp[.]@dnsmasq\[0\].server='([^']+)'", self.defaults)
+        self.assertEqual(servers, ['127.0.0.1#6053'])
+        self.assertIn(servers[0], self.doctor)
+        self.assertNotIn('202.116.160.33', self.doctor)
 
     def test_mwan3_mask_and_probe_targets_match_the_shipped_configs(self):
         self.assertIn("uci -q set mwan3.globals.mmx_mask='0x3f000000'", self.defaults)
@@ -746,7 +742,7 @@ class DoctorSyncTests(unittest.TestCase):
         config = (ROOT / 'files/etc/config/acrh17').read_text(encoding='utf-8')
         for target in ('223.5.5.5', '119.29.29.29', '114.114.114.114'):
             self.assertIn(f"list mwan3_probe_ip '{target}'", config)
-        self.assertIn('223.5.5.5 119.29.29.29 114.114.114.114', self.doctor)
+        self.assertIn('uget acrh17.settings.mwan3_probe_ip', self.doctor)
 
     def test_keep_entry_the_doctor_checks_is_the_shipped_one(self):
         keep = (ROOT / 'files/lib/upgrade/keep.d/acrh17').read_text(encoding='utf-8')
