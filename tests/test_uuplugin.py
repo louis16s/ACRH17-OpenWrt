@@ -34,7 +34,7 @@ class PackageWiringTests(unittest.TestCase):
 
     def test_the_download_is_pinned_by_version_and_hash(self):
         makefile = MAKEFILE.read_text()
-        self.assertIn('PKG_SOURCE_URL:=http://uurouter.gdl.netease.com/uuplugin/openwrt-arm/v$(PKG_VERSION)',
+        self.assertIn('PKG_SOURCE_URL:=https://uurouter.gdl.netease.com/uuplugin/openwrt-arm/v$(PKG_VERSION)',
                       makefile)
         # 24.10 的 download.mk 只把 PKG_HASH 接到 check_download_integrity 上，
         # PKG_MD5SUM 已经降级为一条警告。
@@ -73,7 +73,7 @@ class InitScriptTests(unittest.TestCase):
         for name in ('uuplugin', 'xuplugin-guardian', 'xtables-nft-multi'):
             (self.bin / name).write_text('binary\n')
             (self.bin / name).chmod(0o755)
-        (self.bin / 'uu.conf').write_text('log_level=info\nversion=v14.10.6\n')
+        (self.bin / 'uu.conf').write_text('log_level=info\nversion=v14.14.4\n')
 
         self.script = self.dir / 'uuplugin.init'
         self.script.write_text(
@@ -137,7 +137,7 @@ procd_close_instance() { echo "CLOSE"; }
         self.assertIn('rc=0', self.prepare(LOG_LEVEL='debug').stdout)
         conf = (self.run_dir / 'uu.conf').read_text().splitlines()
         self.assertIn('log_level=debug', conf)
-        self.assertIn('version=v14.10.6', conf)
+        self.assertIn('version=v14.14.4', conf)
 
     def test_an_unknown_log_level_leaves_the_copy_alone(self):
         # 闭源程序读的是这张表里的值；写进去一个它不认识的字符串，换来的
@@ -262,7 +262,7 @@ print("tcp6=" .. keys(state.established_inodes([==[%s]==], 16000)))
         out = self.run_lua("""
 local fd = {
 	["/proc/900/fd/0"] = "/dev/null",
-	["/proc/900/fd/3"] = "socket:[22222]",
+	["/proc/900/fd/513"] = "socket:[22222]",
 	["/proc/900/fd/4"] = "socket:[99999]",
 	["/proc/900/fd/5"] = "pipe:[7]",
 }
@@ -271,12 +271,23 @@ local function readlink(path)
 	reads = reads + 1
 	return fd[path]
 end
-print("alive=" .. tostring(state.cloud_connected({"900"}, {[==[%s]==]}, 16000, readlink)))
+local fs = {readlink = readlink}
+function fs.dir(path)
+	if path == "/proc/902/fd/" then return nil end
+	local entries = {"0", "4", "513"}
+	local i = 0
+	return function()
+		i = i + 1
+		return entries[i]
+	end
+end
+local tables = {[==[%s]==]}
+print("alive=" .. tostring(state.cloud_connected({"902", "900"}, tables, 16000, fs)))
 print("reads=" .. reads)
-print("stranger=" .. tostring(state.cloud_connected({"901"}, {[==[%s]==]}, 16000, readlink)))
-print("dead=" .. tostring(state.cloud_connected({"900"}, {[==[%s]==]}, 16000, function() return nil end)))
-""" % (self.TCP, self.TCP, self.TCP))
-        self.assertEqual(out['reads'], '4')
+print("stranger=" .. tostring(state.cloud_connected({"901"}, tables, 16000, fs)))
+print("dead=" .. tostring(state.cloud_connected({"902"}, tables, 16000, fs)))
+""" % self.TCP)
+        self.assertEqual(out['reads'], '3')
         self.assertEqual(out['stranger'], 'false')
         self.assertEqual(out['alive'], 'true')
         self.assertEqual(out['dead'], 'false')
@@ -340,7 +351,7 @@ class PackageRecipeTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.dir = Path(self.temp.name)
         self.dl = self.dir / 'dl'
-        self.build = self.dir / 'build/uuplugin-14.10.6'
+        self.build = self.dir / 'build/uuplugin-14.14.4'
         self.root = self.dir / 'root'
         self.dl.mkdir(parents=True)
         # 故意不建 $(PKG_BUILD_DIR)：覆盖 Build/Prepare 之后没有别人建它，

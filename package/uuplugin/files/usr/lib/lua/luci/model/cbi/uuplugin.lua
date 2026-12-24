@@ -33,7 +33,7 @@ local function connected(pids)
 	return uu.cloud_connected(pids, {
 		fs.readfile("/proc/net/tcp") or "",
 		fs.readfile("/proc/net/tcp6") or "",
-	}, CLOUD_PORT, fs.readlink)
+	}, CLOUD_PORT, fs)
 end
 
 -- 本地 API 是 App 在局域网里认设备的那一面：连得上就说明进程在服务，返回的 sn
@@ -41,8 +41,9 @@ end
 local function api_probe()
 	local sock = nixio.socket("inet", "stream")
 	if not sock then return nil end
-	sock:settimeout(1)
-	if not sock:connect("127.0.0.1", API_PORT) then
+	if not sock:setopt("socket", "sndtimeo", 1)
+		or not sock:setopt("socket", "rcvtimeo", 1)
+		or not sock:connect("127.0.0.1", API_PORT) then
 		sock:close()
 		return nil
 	end
@@ -50,7 +51,7 @@ local function api_probe()
 
 	local parts, total = {}, 0
 	while total < 8192 do
-		local chunk = sock:recv(2048)
+		local chunk = sock:recv(math.min(2048, 8192 - total))
 		if not chunk or chunk == "" then break end
 		parts[#parts + 1] = chunk
 		total = total + #chunk
@@ -68,7 +69,7 @@ local function api_probe()
 end
 
 local pids = {}
-for pid in (sys.exec("pidof uuplugin 2>/dev/null; pidof xuplugin-guardian 2>/dev/null") or ""):gmatch("%d+") do
+for pid in (sys.exec("pidof uuplugin xuplugin-guardian 2>/dev/null") or ""):gmatch("%d+") do
 	pids[#pids + 1] = pid
 end
 local running = #pids > 0

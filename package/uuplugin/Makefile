@@ -10,13 +10,13 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=uuplugin
-PKG_VERSION:=14.10.6
+PKG_VERSION:=14.14.4
 PKG_RELEASE:=1
 
 PKG_SOURCE:=uu.tar.gz
-PKG_SOURCE_URL:=http://uurouter.gdl.netease.com/uuplugin/openwrt-arm/v$(PKG_VERSION) \
-	http://uurouter-19.gdl.nieapps.com/uuplugin/openwrt-arm/v$(PKG_VERSION)
-PKG_HASH:=755179a23b064e9aec72fdb476ed9929fd9f6c97c16c7bb570e31693832fa0f1
+PKG_SOURCE_URL:=https://uurouter.gdl.netease.com/uuplugin/openwrt-arm/v$(PKG_VERSION) \
+	https://uurouter-19.gdl.nieapps.com/uuplugin/openwrt-arm/v$(PKG_VERSION)
+PKG_HASH:=f15cd71a32e5066ac10d77948aa886ffe04009d7beb4333517b356ecf39d1f77
 
 PKG_LICENSE:=Proprietary
 PKG_MAINTAINER:=ACRH17-OpenWrt
