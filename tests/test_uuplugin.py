@@ -34,6 +34,8 @@ class PackageWiringTests(unittest.TestCase):
 
     def test_the_download_is_pinned_by_version_and_hash(self):
         makefile = MAKEFILE.read_text()
+        self.assertIn('PKG_SOURCE:=uuplugin-$(PKG_VERSION).tar.gz', makefile)
+        self.assertIn('PKG_SOURCE_URL_FILE:=uu.tar.gz', makefile)
         self.assertIn('PKG_SOURCE_URL:=https://uurouter.gdl.netease.com/uuplugin/openwrt-arm/v$(PKG_VERSION)',
                       makefile)
         # 24.10 的 download.mk 只把 PKG_HASH 接到 check_download_integrity 上，
@@ -361,7 +363,7 @@ class PackageRecipeTests(unittest.TestCase):
         source.mkdir()
         for name in self.FILES:
             (source / name).write_text('payload\n')
-        archive = self.dl / 'uu.tar.gz'
+        archive = self.dl / 'uuplugin-14.14.4.tar.gz'
         with tarfile.open(archive, 'w:gz') as tar:
             for name in self.FILES:
                 tar.add(source / name, arcname=name)
@@ -375,7 +377,7 @@ class PackageRecipeTests(unittest.TestCase):
             for key, value in {
                 '$(TAR)': 'tar',
                 '$(DL_DIR)': str(self.dl),
-                '$(PKG_SOURCE)': 'uu.tar.gz',
+                '$(PKG_SOURCE)': 'uuplugin-14.14.4.tar.gz',
                 '$(PKG_BUILD_DIR)': str(self.build),
                 # rules.mk 的原值：INSTALL_CONF 是 0600，不是 0644。
                 '$(INSTALL_DIR)': 'install -d -m0755',
@@ -405,7 +407,7 @@ class PackageRecipeTests(unittest.TestCase):
 
     def test_prepare_rejects_an_archive_without_all_four_files(self):
         # 归档形状变了就该在解包这一步停下，而不是装出一个缺二进制的包。
-        with tarfile.open(self.dl / 'uu.tar.gz', 'w:gz') as tar:
+        with tarfile.open(self.dl / 'uuplugin-14.14.4.tar.gz', 'w:gz') as tar:
             tar.add(self.dir / 'src/uuplugin', arcname='uuplugin')
         with self.assertRaises(AssertionError):
             self.run_recipe('Build/Prepare')

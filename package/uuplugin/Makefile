@@ -13,7 +13,9 @@ PKG_NAME:=uuplugin
 PKG_VERSION:=14.14.4
 PKG_RELEASE:=1
 
-PKG_SOURCE:=uu.tar.gz
+# The CDN reuses uu.tar.gz across versions. Keep dl/ entries distinct.
+PKG_SOURCE:=uuplugin-$(PKG_VERSION).tar.gz
+PKG_SOURCE_URL_FILE:=uu.tar.gz
 PKG_SOURCE_URL:=https://uurouter.gdl.netease.com/uuplugin/openwrt-arm/v$(PKG_VERSION) \
 	https://uurouter-19.gdl.nieapps.com/uuplugin/openwrt-arm/v$(PKG_VERSION)
 PKG_HASH:=f15cd71a32e5066ac10d77948aa886ffe04009d7beb4333517b356ecf39d1f77
