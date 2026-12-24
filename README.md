@@ -3,29 +3,26 @@
 为 ASUS RT-ACRH17（OpenWrt 设备配置 `asus_rt-ac42u`）构建的校园网路由器固件，基于 OpenWrt 24.10 和 ImmortalWrt 24.10。两个版本共用一套功能与配置，源码提交固定在 [`sources.env`](sources.env)。
 
 [查看 GitHub Actions 构建与固件](https://github.com/louis16s/ACRH17-OpenWrt/actions)
- · [下载已发布的升级镜像](https://github.com/louis16s/ACRH17-OpenWrt/releases)
+ · [下载升级镜像](https://github.com/louis16s/ACRH17-OpenWrt/releases)
 
-## 固件版本
+## 下载与升级
 
-| 发行版 | 分支 | 用途 |
-| --- | --- | --- |
-| OpenWrt Campus | `codex/openwrt-24.10` | OpenWrt 24.10 基础固件 |
-| ImmortalWrt Campus | `codex/immortalwrt-24.10` | ImmortalWrt 24.10 基础固件 |
+在 [Releases](https://github.com/louis16s/ACRH17-OpenWrt/releases) 中选择一次构建，下载所需版本的 `*squashfs-sysupgrade.bin` 和同一 Release 的 `sha256sums`。
 
-每次完整构建会并行生成这两个版本。两个版本都包含多 WAN 软件包；只连接一条上联时可按普通单 WAN 使用。
+| 固件 | 维护分支 |
+| --- | --- |
+| OpenWrt Campus | `codex/openwrt-24.10` |
+| ImmortalWrt Campus | `codex/immortalwrt-24.10` |
 
-## 功能
+两版共用校园网功能与默认配置。常规升级可沿用路由器当前安装的发行版。
 
-- LuCI 使用 Footstrap 主题，提供中文界面和 HTTPS 管理。
-- UA3F 默认启用并随系统启动，可在 LuCI「服务 → UA3F」管理。
-- 内置 IPv6。WAN 通过 DHCPv6 获取上游前缀，路由器从中为 LAN 分配子网。
-- 内置 `mwan3` 和 LuCI 管理页，首次启动默认关闭多 WAN 服务。
-- 内置网易 UU 插件和 LuCI 页面，显示插件状态，并提供 UU 远程开机指引。
-- 支持 USB 网络共享、MBIM 调制解调器和 USB 打印机。
-- 内置 SmartDNS、BBR、zram、irqbalance 和刷机后检测工具。
-- 软件、硬件流量卸载默认关闭，避免与 UA3F、多 WAN 功能产生冲突。
+1. 在 LuCI「系统 → 备份与升级」下载配置备份。
+2. 校验下载文件。Linux 使用 `sha256sum 固件文件名.bin`，macOS 使用 `shasum -a 256 固件文件名.bin`，将输出与 `sha256sums` 中同名文件的值比对。
+3. 对已运行兼容 OpenWrt 固件的 RT-ACRH17，在 LuCI 上传镜像并检查兼容性。也可以通过 SSH 对已复制到路由器的镜像运行 `sysupgrade -T /tmp/固件文件名.bin`。兼容性检查失败时停止升级。
 
-固件不包含锐捷校园网登录插件。校园网认证需按学校网络要求完成。
+原厂固件或 OpBoot 启动的设备需要根据当前引导程序确认安装方式。Actions artifacts 中的 `*initramfs-uImage.itb` 用于支持 FIT/initramfs 的 OpBoot 临时启动测试。保留 ART、EEPROM、Factory、校准数据和 Bootloader 分区。
+
+从旧版 swconfig 跨版本迁移到 DSA 时，先备份并重新配置网络。保留配置升级后，如需继续使用 mwan3、watchcat 或 DDNS，在 LuCI「系统 → 启动项」重新启用对应服务并验证。
 
 ## 首次启动
 
@@ -42,26 +39,11 @@
 
 默认密码仅用于首次配置。联网前请修改路由器管理密码和 Wi-Fi 密码，并按所在地调整无线国家码。
 
-## 选择镜像与刷机
-
-构建产物中有两种主要镜像：
-
-| 文件 | 用途 |
-| --- | --- |
-| `*initramfs-uImage.itb` | 仅在当前 OpBoot 明确支持 FIT/initramfs RAM 启动时临时测试，不会永久安装固件 |
-| `*squashfs-sysupgrade.bin` | 路由器已运行兼容的 OpenWrt 固件时，通过 LuCI 或 `sysupgrade` 升级 |
-
-尚未确认设备上 OpBoot 的版本和镜像上传方式。开始刷写前先确认 OpBoot 文档支持的启动方式，并备份现有配置。若设备拒绝镜像或兼容性检查失败，应停止操作；不要绕过检查，也不要写入 ART、EEPROM、Factory、校准数据或 Bootloader 分区。
-
-OpenWrt 24.10 使用 DSA。旧版 swconfig 网络配置不能直接迁移，跨版本升级建议备份后重新配置网络。
-
-保留配置升级后，固件会关闭 mwan3、watchcat 和 DDNS 的开机自启。若之前使用了这些服务，请在 LuCI「系统 → 启动项」重新启用所需项，再确认多 WAN 切换或定时任务正常。
-
 ## 网络配置
 
 ### 单 WAN
 
-连接一条上联到 WAN 口即可按普通单 WAN 使用，不需要配置 mwan3。WAN 使用 DHCP；LAN 地址为 `192.168.5.1`。
+将校园网上联接入 WAN 口，WAN 默认通过 DHCP 获取地址。若学校要求登录，按校方提供的方式完成认证。
 
 ### 多 WAN
 
@@ -81,32 +63,40 @@ MBIM 调制解调器应选择 LuCI 的 MBIM 协议并填写运营商提供的 AP
 
 ## LuCI 服务
 
+默认使用 Footstrap 主题，提供中文界面和 HTTPS 管理。LuCI 还包含软件包管理、用户命令和 Turbo ACC 页面。软件与硬件流量卸载默认关闭，BBR 拥塞控制默认启用。固件启用 64 MiB zram 和 irqbalance。
+
 - **UA3F**：默认启用，提供 User-Agent 改写。它不解密 HTTPS；验证改写时使用 HTTP 请求。出现网站或认证兼容问题时，可先在 LuCI 中关闭 UA3F 对比。
 - **UU 加速器**：插件默认启用；第一次使用先在 UU 手机 App 中添加并绑定路由器，再查看「服务 → UU 加速器」中的状态和远程开机指引。该页面提供指引与运行状态，不替代 UU App 的绑定操作。
 - **SmartDNS**：本机监听 `6053`，dnsmasq 将查询转发给 SmartDNS，使用腾讯 DoH 和阿里 DoH 备用。防火墙接管 LAN 的 TCP/UDP 53，禁止路由器向 WAN 发送明文 DNS。加密上游不可用时解析会失败，校园专用域名可能无法解析。上游地址可在「服务 → SmartDNS」修改。
 - **p910nd**：默认关闭。连接打印机后，在 LuCI 选择实际设备并启用；客户端使用 RAW/AppSocket，默认 TCP 端口为 `9100`。
 - **watchcat 和 DDNS**：已包含但默认关闭。完成相应配置后再启用。
 
-## 构建与下载
+## 构建与产物
 
-推送 `codex/openwrt-24.10` 会启动完整矩阵构建；也可在 Actions 页面手动运行 `RT-ACRH17 Firmware Matrix`。构建流程会检查配置、编译两个变体、验证镜像和包清单，并上传产物与日志。
+向 `codex/openwrt-24.10` 推送固件或构建改动会启动完整矩阵构建。也可在 Actions 页面手动运行 `RT-ACRH17 Firmware Matrix`。构建流程会检查配置、编译两个变体、验证镜像和包清单，并上传产物与日志。
 
 成功的矩阵构建会发布两个 `sysupgrade.bin` 和 `sha256sums`。initramfs、构建配置、manifest、源码锁定信息和完整日志保存在同一次运行的 Actions artifacts 中。构建启动时固定两个变体的提交，固件版本号包含本次构建时间戳。
 
+可用仓库脚本一次性下载并校验指定运行的两个升级镜像。将运行编号替换为 Actions 页面 URL 中的数字：
+
+```sh
+./scripts/check-release.sh 48487715005
+```
+
+脚本检查 Release 中两个目标镜像各自的 SHA-256，并在临时目录完成后自动清理。默认通过本机 SOCKS5 代理 `127.0.0.1:10808` 访问 GitHub；其他网络环境可设置 `ACRH17_GITHUB_PROXY` 覆盖代理地址。
+
 `Fast RT-ACRH17 image` 可基于成功的完整构建和指定变体重新生成 sysupgrade 镜像；它不重新编译内核，也不适用于首次 RAM 启动测试。
 
-## 刷机后检测
+## 刷机后检查
 
-仓库提供只读检查和安全项修复：
+在仓库根目录运行以下命令，通过 SSH 检查路由器配置。
 
 ```sh
 ./scripts/acrh17-doctor.sh --host root@192.168.5.1
 ./scripts/acrh17-doctor.sh fix --host root@192.168.5.1
 ```
 
-默认 `check` 只报告状态；`fix` 会修复脚本覆盖范围内的安全默认项。检查结果不能代替实机的无线、WAN、IPv6、USB 和多 WAN 联合测试。
-
-镜像大小受设备的 `IMAGE_SIZE` 限制。项目不会生成或修改设备分区布局，也不操作 ART、EEPROM、Factory、校准数据和 Bootloader。
+默认 `check` 只报告状态。`fix` 会修改路由器配置，请先查看检查结果再运行。刷机后按实际使用场景验证 Wi-Fi、WAN、IPv6、USB 和多 WAN 切换。
 
 ## 维护资料
 
