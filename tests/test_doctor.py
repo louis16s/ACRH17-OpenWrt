@@ -124,7 +124,7 @@ curl - 8.10
 jsonfilter - 2024
 libubus-lua - 2024
 luci-compat - 1.0
-uuplugin - 14.10.6
+uuplugin - 14.14.4
 luci-i18n-base-zh-cn - 1.0
 kmod-nft-queue - 6.6.151
 kmod-nft-tproxy - 6.6.151
