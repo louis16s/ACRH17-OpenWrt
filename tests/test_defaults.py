@@ -186,6 +186,12 @@ esac
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(symbol, result.stderr)
 
+    def test_ua3f_factory_mode_is_nfqueue(self):
+        text = (ROOT / 'files/etc/uci-defaults/90-acrh17').read_text()
+        factory = text.index('uci -q set network.lan.ipaddr=')
+        commit = text.index('uci -q commit ua3f')
+        self.assertIn("uci -q set ua3f.main.server_mode='NFQUEUE'", text[factory:commit])
+
     def test_retained_installation_skips_factory_defaults(self):
         text = (ROOT / 'files/etc/uci-defaults/90-acrh17').read_text()
         guard = text.split("uci -q set network.lan.ipaddr=", 1)[0]
