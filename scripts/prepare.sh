@@ -12,6 +12,8 @@ PROJECT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 case "$OPENWRT_REPOSITORY" in
  *immortalwrt*) python3 "$PROJECT/scripts/patch-immortal-ssl-default.py" include/target.mk ;;
 esac
+# mwan3_init creates the directory that service_running checks.
+patch -p1 < "$PROJECT/scripts/mwan3-hotplug.patch"
 [ ! -e package/UA3F ] || { echo 'UA3F directory already exists' >&2; exit 1; }
 fetch_source() {
  git -c init.defaultBranch=main init "$3" >/dev/null

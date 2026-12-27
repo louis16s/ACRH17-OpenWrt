@@ -186,6 +186,11 @@ esac
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(symbol, result.stderr)
 
+    def test_factory_wifi_modes_are_set_by_band(self):
+        text = (ROOT / 'files/etc/uci-defaults/90-acrh17').read_text()
+        self.assertIn('2g) uci -q set wireless."$radio".htmode=\'HT20\'', text)
+        self.assertIn('5g) uci -q set wireless."$radio".htmode=\'VHT80\'', text)
+
     def test_ua3f_factory_mode_is_nfqueue(self):
         text = (ROOT / 'files/etc/uci-defaults/90-acrh17').read_text()
         factory = text.index('uci -q set network.lan.ipaddr=')
