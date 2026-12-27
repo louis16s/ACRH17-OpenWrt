@@ -619,9 +619,9 @@ group_ua3f() {
 	# 运行中的规则看出来；看不到掩码时不能断定坏了（不同变体的规则形态不同），
 	# 所以是警告而不是失败。
 	if command -v nft >/dev/null 2>&1; then
-		masks="$(nft list ruleset 2>/dev/null | grep -c '0xffff')"
+		masks="$(nft list table inet UA3F 2>/dev/null | grep -Eic '(meta|ct) mark & 0x0*ffff([^[:xdigit:]]|$)')"
 		if [ "$masks" -gt 0 ]; then
-			ok "规则里有 ${masks} 处 0xffff 掩码，UA3F 不会覆盖 mwan3 的高位 mark"
+			ok "UA3F 有 ${masks} 处低 16 位 mark 匹配"
 		else
 			warn '运行中的规则里没有掩码表达式，UA3F 与 mwan3 的 mark 可能互相覆盖'
 		fi
@@ -806,9 +806,8 @@ group_logs() {
 	done
 	ua3f_log="${ROOT}/var/log/ua3f/ua3f.log"
 	if [ -f "$ua3f_log" ]; then
-		# 被校园网屏蔽的 Google/Facebook 连接超时属预期，不是故障。
-		blocked="$(grep -c 'SO_MARK' "$ua3f_log" 2>/dev/null)"
-		info "ua3f.log 里 SO_MARK 超时 ${blocked} 条（校园网屏蔽的目标，属预期）"
+		mark_lines="$(grep -c 'SO_MARK' "$ua3f_log" 2>/dev/null)"
+		info "ua3f.log 里有 ${mark_lines} 条 SO_MARK 相关记录"
 	fi
 }
 

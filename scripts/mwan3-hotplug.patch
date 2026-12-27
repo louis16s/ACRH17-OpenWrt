@@ -1,0 +1,14 @@
+--- a/feeds/packages/net/mwan3/files/etc/hotplug.d/iface/15-mwan3
++++ b/feeds/packages/net/mwan3/files/etc/hotplug.d/iface/15-mwan3
+@@ -21,5 +21,3 @@
+ [ "$MWAN3_STARTUP" = "init" ] || procd_lock
+
+-mwan3_init
+-
+ /etc/init.d/mwan3 running || {
+@@ -29,3 +27,5 @@
+ }
+
++mwan3_init
++
+ $IPT4 -S mwan3_hook &>/dev/null || {
