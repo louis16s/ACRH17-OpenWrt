@@ -105,6 +105,7 @@ add_doh tencent_doh_primary 1.12.12.12 doh.pub 0
 add_doh aliyun_doh_primary 223.5.5.5 dns.alidns.com 1
 add_doh aliyun_doh_secondary 223.6.6.6 dns.alidns.com 1
 uci -q set ua3f.enabled.enabled='1'
+uci -q set ua3f.main.server_mode='NFQUEUE'
 # L3 rewrite. The TTL and the timestamp option are both rewritten on the SYN
 # only -- the nft rule queues just "tcp flags syn" -- so the per-packet cost
 # stays off the data path. Pinning the TTL to 64 makes forwarded traffic look

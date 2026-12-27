@@ -65,7 +65,7 @@ MBIM 调制解调器应选择 LuCI 的 MBIM 协议并填写运营商提供的 AP
 
 默认使用 Footstrap 主题，提供中文界面和 HTTPS 管理。LuCI 还包含软件包管理、用户命令和 Turbo ACC 页面。软件与硬件流量卸载默认关闭，BBR 拥塞控制默认启用。固件启用 64 MiB zram 和 irqbalance。
 
-- **UA3F**：默认启用，提供 User-Agent 改写。它不解密 HTTPS；验证改写时使用 HTTP 请求。出现网站或认证兼容问题时，可先在 LuCI 中关闭 UA3F 对比。
+- **UA3F** 在全新安装时默认启用，服务模式为 `NFQUEUE`。保留配置升级会沿用原模式。如需切换，在 LuCI「服务 → UA3F → 通用设置」中将「服务模式」改为 `NFQUEUE`，然后保存并应用。使用明文 HTTP 请求验证 User-Agent 改写。
 - **UU 加速器**：插件默认启用；第一次使用先在 UU 手机 App 中添加并绑定路由器，再查看「服务 → UU 加速器」中的状态和远程开机指引。该页面提供指引与运行状态，不替代 UU App 的绑定操作。
 - **SmartDNS**：本机监听 `6053`，dnsmasq 将查询转发给 SmartDNS，使用腾讯 DoH 和阿里 DoH 备用。防火墙接管 LAN 的 TCP/UDP 53，禁止路由器向 WAN 发送明文 DNS。加密上游不可用时解析会失败，校园专用域名可能无法解析。上游地址可在「服务 → SmartDNS」修改。
 - **p910nd**：默认关闭。连接打印机后，在 LuCI 选择实际设备并启用；客户端使用 RAW/AppSocket，默认 TCP 端口为 `9100`。
