@@ -1,17 +1,22 @@
 name: Fast RT-ACRH17 image
 on:
+  # Exercise the fast path against the previous baseline when its implementation changes.
+  push:
+    branches: ['codex/openwrt-24.10']
+    paths: ['.github/workflows/fast-image.yml', 'scripts/fast-base.py', 'scripts/verify-ui.py']
   workflow_dispatch:
     inputs:
       base_run:
-        description: Successful full build run ID from this branch
+        description: Successful full matrix run ID
         required: true
         type: string
       variant:
         description: Matrix variant to rebuild with ImageBuilder
         required: true
         type: choice
-        default: openwrt-campus
+        default: both
         options:
+          - both
           - openwrt-campus
           - immortalwrt-campus
 permissions:
@@ -22,19 +27,27 @@ concurrency:
   cancel-in-progress: false
 jobs:
   image:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON((github.event_name == 'push' || inputs.variant == 'both') && '["openwrt-campus","immortalwrt-campus"]' || format('["{0}"]', inputs.variant)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
       BASE_RUN: ${{ inputs.base_run }}
-      VARIANT: ${{ inputs.variant }}
-      VARIANT_REF: ${{ fromJSON('{"openwrt-campus":"codex/openwrt-24.10","immortalwrt-campus":"codex/immortalwrt-24.10"}')[inputs.variant] }}
+      VARIANT: ${{ matrix.variant }}
+      VARIANT_REF: ${{ fromJSON('{"openwrt-campus":"codex/openwrt-24.10","immortalwrt-campus":"codex/immortalwrt-24.10"}')[matrix.variant] }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.VARIANT_REF }}
       - name: Validate and download matching baseline
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            BASE_RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?branch=codex%2Fopenwrt-24.10&status=success&per_page=1" --jq '.workflow_runs[0].id')
+            echo "Testing both variants against full build $BASE_RUN"
+          fi
           [[ "$BASE_RUN" =~ ^[0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BASE_RUN" > run.json
           python3 - <<'PY'
@@ -44,18 +57,17 @@ jobs:
           assert r['path'] == '.github/workflows/build.yml', 'Choose a full matrix build'
           PY
           gh run download "$BASE_RUN" --repo "$GITHUB_REPOSITORY" --name "fast-base-${VARIANT}-${BASE_RUN}" --dir baseline
-          python3 scripts/fast-base.py check baseline
+          python3 scripts/fast-base.py check baseline overlay
       - name: Install tools and validate overlays
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential libncurses-dev zlib1g-dev libssl-dev python3 unzip zstd lua5.1
+          sudo apt-get install -y build-essential libncurses-dev zlib1g-dev libssl-dev python3 unzip zstd lua5.1 squashfs-tools
           python3 scripts/validate-project.py
       - name: Build sysupgrade image
         run: |
           set -o pipefail
-          mkdir -p imagebuilder overlay artifacts
+          mkdir -p imagebuilder artifacts
           tar --zstd -xf baseline/*imagebuilder*.tar.zst --strip-components=1 -C imagebuilder
-          cp -a files/. overlay/
           # The overlay keeps the mode it was copied with, so every script has
           # to be executable here regardless of what git recorded.
           chmod 755 overlay/usr/libexec/*
@@ -91,15 +103,16 @@ jobs:
           esac
           make -C imagebuilder image PROFILE=asus_rt-ac42u PACKAGES="$packages" FILES="$PWD/overlay" 2>&1 | tee fast-build.log
           python3 scripts/verify-artifacts.py imagebuilder/bin/targets/ipq40xx/generic --sysupgrade-only
+          python3 scripts/verify-ui.py overlay imagebuilder/bin/targets/ipq40xx/generic
           cp -a imagebuilder/bin/targets/ipq40xx/generic/. artifacts/
           cp baseline/project-commit.txt artifacts/base-commit.txt
           git rev-parse HEAD > artifacts/project-commit.txt
       - uses: actions/upload-artifact@v7
         with:
-          name: fast-firmware-${{ github.sha }}
+          name: fast-firmware-${{ matrix.variant }}-${{ github.run_id }}
           path: artifacts/
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: fast-logs-${{ github.sha }}
+          name: fast-logs-${{ matrix.variant }}-${{ github.run_id }}
           path: fast-build.log

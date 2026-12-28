@@ -331,11 +331,11 @@ class PageWiringTests(unittest.TestCase):
     def test_remote_wake_guide_is_distinct_from_plugin_health(self):
         template = (PKG / 'files/usr/lib/lua/luci/view/uuplugin/dashboard.htm').read_text()
         self.assertIn('id="uu-wol-title"', template)
-        self.assertIn('UU 远程 App', template)
-        self.assertIn('Wake On LAN', template)
         self.assertIn('https://uuyc163.net/features/wol/index.html', template)
-        self.assertIn('若 UU 远程 App 未识别此路由器', template)
-        self.assertIn('不代表目标电脑的 WoL 已配置完成', self.model)
+        self.assertIn('https://uuyc163.net/help/guidelines/index.html', template)
+        self.assertNotIn('<p>', template)
+        self.assertNotIn('这里显示', self.model)
+        self.assertNotIn('.description =', self.model)
 
 
 class PackageRecipeTests(unittest.TestCase):
