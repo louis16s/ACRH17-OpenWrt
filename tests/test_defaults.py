@@ -102,29 +102,50 @@ esac
             for ip in ('223.5.5.5', '119.29.29.29', '114.114.114.114')})
 
     def test_ntp_servers_replace_the_generated_pool(self):
-        # config_generate seeds four openwrt.pool.ntp.org entries before
-        # uci-defaults runs, so the list has to be cleared first; appending
-        # would leave seven servers with the unreachable pool tried first.
         text = (ROOT / 'files/etc/uci-defaults/90-acrh17').read_text()
-        lines = [line for line in text.splitlines() if 'system.ntp.server' in line]
-        self.assertTrue(lines, 'no system.ntp.server configuration found')
-        mock = '''uci() {
-shift
-case "$1:$2" in
-delete:*) echo "DELETE $2";;
-add_list:*) echo "$2";;
+        body = text[text.index('configure_acrh17_ntp()'):text.index('uci -q set luci.main.mediaurlbase', text.index('configure_acrh17_ntp()'))]
+        mock = """
+passwd() { cat >/dev/null; }
+awk() { return 1; }
+uci() {
+case "$2:$3" in
+get:acrh17.settings.defaults_applied) echo "$marker" ;;
+get:system.ntp.server) echo "$old" ;;
+delete:system.ntp.server) echo DELETE ;;
+add_list:system.ntp.server=*) echo "$3" ;;
 esac
 }
-'''
-        result = subprocess.run(['sh', '-c', mock + '\n'.join(lines)],
-                                text=True, capture_output=True, check=True)
-        self.assertEqual(result.stdout.splitlines(), [
-            'DELETE system.ntp.server',
-            'system.ntp.server=120.25.108.11',
-            'system.ntp.server=ntp.aliyun.com',
-            'system.ntp.server=ntp.tencent.com',
-            'system.ntp.server=pool.ntp.org',
-        ])
+"""
+        domains = 'ntp.tencent.com ntp1.aliyun.com ntp.ntsc.ac.cn cn.ntp.org.cn'
+        peers = '121.199.69.55 203.107.6.88 8.149.241.96 ' + domains
+        for marker, old, migrate in [
+            (0, '', True), (1, domains, True), (1, '121.199.69.55 ' + domains, True),
+            (1, '120.25.108.11 ntp.aliyun.com ntp.tencent.com pool.ntp.org', True),
+            (1, 'time.lan', False), (1, peers, False),
+        ]:
+            result = subprocess.run(['sh', '-c', mock + body], text=True,
+                                    env={'marker': str(marker), 'old': old},
+                                    capture_output=True, check=True)
+            expected = ['DELETE'] + ['system.ntp.server=' + x for x in peers.split()]
+            self.assertEqual(result.stdout.splitlines(), expected if migrate else [], old)
+
+    def test_wifi_keys_by_band(self):
+        text = (ROOT / 'files/etc/uci-defaults/90-acrh17').read_text()
+        body = text[text.index('for iface in $(uci show wireless'):text.index('uci -q commit wireless')]
+        mock = """
+uci() {
+case "$1:$2:$3" in
+show:wireless:) echo wireless.ap=wifi-iface ;;
+-q:get:wireless.ap.device) echo radio0 ;;
+-q:get:wireless.radio0.band) echo "$test_band" ;;
+-q:set:wireless.ap.key=*) echo "$3" ;;
+esac
+}
+"""
+        for band, key in [('2g', 'louis16s'), ('5g', 'password')]:
+            result = subprocess.run(['sh', '-c', mock + body], env={'test_band': band},
+                                    text=True, capture_output=True, check=True)
+            self.assertEqual(result.stdout.strip(), 'wireless.ap.key=' + key)
 
     def test_unused_services_are_disabled_ahead_of_the_guard(self):
         # /etc/rc.d appears in no keep.d entry and nand_do_upgrade deletes and
