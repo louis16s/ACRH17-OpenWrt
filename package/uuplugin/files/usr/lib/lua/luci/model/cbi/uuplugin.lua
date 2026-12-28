@@ -100,32 +100,23 @@ if api_model and api_model ~= "" then
 	dashboard.api_hint = dashboard.api_hint .. " · " .. api_model
 end
 dashboard.sn = sn ~= "" and sn or translate("未生成")
-if sn == "" then
-	dashboard.sn_hint = translate("插件首次启动时写入")
-elseif sn_live ~= "" and sn_saved ~= "" and sn_live ~= sn_saved then
-	dashboard.sn_hint = translate("与持久副本不同，重启会回到旧身份")
-else
-	dashboard.sn_hint = translate("持久副本 /etc/uu/id/.sn")
+if sn_live ~= "" and sn_saved ~= "" and sn_live ~= sn_saved then
+	dashboard.sn_hint = translate("序列号未同步")
 end
 if api_sn and api_sn ~= "" and sn ~= "" and api_sn ~= sn then
 	dashboard.api_hint = translate("运行实例的 sn 与页面身份不同")
 end
-dashboard.activated = activated ~= "" and activated:sub(1, 60):gsub("\n", " ")
-	or translate("未激活")
-dashboard.activated_hint = translate("插件激活信息；不代表目标电脑的 WoL 已配置完成")
+dashboard.activated = activated == "" and translate("未激活")
+	or (sn ~= "" and activated == sn and translate("已记录") or activated:sub(1, 60):gsub("\n", " "))
 dashboard.version = version ~= "" and version or translate("未知")
-dashboard.version_hint = translate("随固件冻结，不做运行时自更新")
 
-m = Map("uuplugin", translate("UU 加速器 / 远程开机"),
-	translate("这里显示 UU 路由器插件状态并提供 UU 远程开机指引。远程唤醒还需要在 UU 远程 App 中完成设置，"
-		.. "并确保目标电脑支持且已开启 Wake-on-LAN。"))
+m = Map("uuplugin", translate("UU 加速器 / 远程开机"))
 m:append(dashboard)
 
 -- 按钮必须落在具名 section 里：SimpleSection 不记 section 名，CBI 解析它的子节点
 -- 时 section 为 nil，整张表单会在提交时挂掉。
-local function action_group(title, description)
+local function action_group(title)
 	local section = m:section(NamedSection, "main", "main", translate(title))
-	if description then section.description = translate(description) end
 	return section
 end
 
@@ -141,19 +132,16 @@ local function action(section, name, title, command, style)
 	end
 end
 
-local service = action_group("服务控制",
-	"启停由 procd 管理；停止时把身份写回 /etc/uu/id，并清掉插件自己建的 nft 表。")
+local service = action_group("服务控制")
 action(service, "start", "启动", "/etc/init.d/uuplugin start")
 action(service, "stop", "停止", "/etc/init.d/uuplugin stop", "reset")
 action(service, "restart", "重启", "/etc/init.d/uuplugin restart")
 
-local settings = action_group("服务设置",
-	"关掉开关后 procd 不再拉起插件；日志级别只改运行副本，包内 uu.conf 保持原样。")
+local settings = action_group("服务设置")
 
 local enabled = settings:option(Flag, "enabled", translate("启用插件"))
 enabled.default = "1"
 enabled.rmempty = false
-enabled.description = translate("立即生效：打开时重启插件，关闭时停止它。")
 local write_enabled = enabled.write
 function enabled.write(self, section, value)
 	write_enabled(self, section, value)
@@ -164,7 +152,6 @@ local level = settings:option(ListValue, "log_level", translate("日志级别"))
 level:value("info", "info")
 level:value("debug", "debug")
 level.default = "info"
-level.description = translate("日志走 syslog，页面底部可以直接看。保存后重启插件生效。")
 local write_level = level.write
 function level.write(self, section, value)
 	write_level(self, section, value)

@@ -89,7 +89,15 @@ MBIM 调制解调器应选择 LuCI 的 MBIM 协议并填写运营商提供的 AP
 
 脚本检查 Release 中两个目标镜像各自的 SHA-256，并在临时目录完成后自动清理。默认通过本机 SOCKS5 代理 `127.0.0.1:10808` 访问 GitHub；其他网络环境可设置 `ACRH17_GITHUB_PROXY` 覆盖代理地址。
 
-`Fast RT-ACRH17 image` 可基于成功的完整构建和指定变体重新生成 sysupgrade 镜像；它不重新编译内核，也不适用于首次 RAM 启动测试。
+### 快速打包
+
+在 Actions 打开 [Fast RT-ACRH17 image](https://github.com/louis16s/ACRH17-OpenWrt/actions/workflows/fast-image.yml)，选择 Run workflow。填写仍保留基线产物的成功完整构建 ID（运行链接末尾的数字），默认选项 `both` 并行打包两个分支，也可只选一个。完成后在该次运行的 Artifacts 下载对应的 `fast-firmware`。
+
+- LuCI 页面、主题模板和静态资源按路由器上的安装路径放在 `files/`，例如 `files/usr/share/ucode/luci/template/themes/footstrap/footer.ut`。
+- UU 插件可直接修改现有控制器、CBI 模型、两份页面模板和仪表盘 CSS。打包后逐个比对镜像内的界面文件。
+- 修改源码版本、编译配置、补丁、软件包依赖或后台程序，增删包内文件或删除旧覆盖文件，需要重新完整编译。快速打包仅生成 sysupgrade 镜像，不生成 RAM 启动镜像。
+
+推送到 OpenWrt 主构建分支仍会触发完整构建。修改快速打包工作流、兼容性检查或镜像界面校验脚本时，还会自动使用上一次成功的完整构建验证快速打包。
 
 ## 刷机后检查
 
