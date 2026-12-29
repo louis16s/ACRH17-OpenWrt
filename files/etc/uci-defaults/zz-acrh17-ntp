@@ -1,0 +1,32 @@
+#!/bin/sh
+# Must sort AFTER ImmortalWrt's 99-default-settings-chinese, which replaces
+# system.ntp.server on first boot. Keep custom peers and opt-outs untouched.
+domains='ntp.tencent.com ntp1.aliyun.com ntp.ntsc.ac.cn cn.ntp.org.cn'
+peers="121.199.69.55 203.107.6.88 8.149.241.96 $domains"
+old="$(uci -q get system.ntp.server)"
+case "$old" in
+	"$peers"|"$domains"|"121.199.69.55 $domains"|\
+	'120.25.108.11 ntp.aliyun.com ntp.tencent.com pool.ntp.org'|\
+	'time.apple.com time1.google.com time.cloudflare.com pool.ntp.org'|\
+	'0.openwrt.pool.ntp.org 1.openwrt.pool.ntp.org 2.openwrt.pool.ntp.org 3.openwrt.pool.ntp.org') ;;
+	*) exit 0 ;;
+esac
+
+if [ "$old" != "$peers" ]; then
+	uci -q delete system.ntp.server || exit 1
+	for peer in $peers; do
+		uci -q add_list system.ntp.server="$peer" || {
+			uci -q revert system.ntp.server
+			exit 1
+		}
+	done
+fi
+# sysntpd defaults use_dhcp to 1. Narrow its existing procd trigger instead
+# of adding a competing restart hook or overriding an explicit interface.
+if [ -z "$(uci -q get system.ntp.dhcp_interface)" ]; then
+	uci -q add_list system.ntp.dhcp_interface='wan' || exit 1
+elif [ "$old" = "$peers" ]; then
+	exit 0
+fi
+uci -q commit system || exit 1
+exit 0

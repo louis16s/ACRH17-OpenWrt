@@ -101,33 +101,35 @@ esac
             f'mwan3.{interface}.track_ip={ip}' for interface in ('wan', 'wanb')
             for ip in ('223.5.5.5', '119.29.29.29', '114.114.114.114')})
 
-    def test_ntp_servers_replace_the_generated_pool(self):
-        text = (ROOT / 'files/etc/uci-defaults/90-acrh17').read_text()
-        body = text[text.index('configure_acrh17_ntp()'):text.index('uci -q set luci.main.mediaurlbase', text.index('configure_acrh17_ntp()'))]
+    def test_ntp_final_defaults(self):
+        script = ROOT / 'files/etc/uci-defaults/zz-acrh17-ntp'
+        self.assertGreater(script.name, '99-default-settings-chinese')
         mock = """
-passwd() { cat >/dev/null; }
-awk() { return 1; }
 uci() {
 case "$2:$3" in
-get:acrh17.settings.defaults_applied) echo "$marker" ;;
 get:system.ntp.server) echo "$old" ;;
-delete:system.ntp.server) echo DELETE ;;
-add_list:system.ntp.server=*) echo "$3" ;;
+get:system.ntp.dhcp_interface) echo "$iface" ;;
+*) echo "$2 $3" ;;
 esac
 }
 """
         domains = 'ntp.tencent.com ntp1.aliyun.com ntp.ntsc.ac.cn cn.ntp.org.cn'
         peers = '121.199.69.55 203.107.6.88 8.149.241.96 ' + domains
-        for marker, old, migrate in [
-            (0, '', True), (1, domains, True), (1, '121.199.69.55 ' + domains, True),
-            (1, '120.25.108.11 ntp.aliyun.com ntp.tencent.com pool.ntp.org', True),
-            (1, 'time.lan', False), (1, peers, False),
+        openwrt = ' '.join(f'{i}.openwrt.pool.ntp.org' for i in range(4))
+        immortal = 'time.apple.com time1.google.com time.cloudflare.com pool.ntp.org'
+        replace = ['delete system.ntp.server'] + [
+            'add_list system.ntp.server=' + x for x in peers.split()]
+        wan = ['add_list system.ntp.dhcp_interface=wan']
+        for old, iface, writes in [
+            (domains, '', replace + wan), (openwrt, '', replace + wan),
+            (immortal, '', replace + wan), ('121.199.69.55 ' + domains, '', replace + wan),
+            ('120.25.108.11 ntp.aliyun.com ntp.tencent.com pool.ntp.org', '', replace + wan),
+            (domains, 'wan2', replace), ('time.lan', '', []), ('', '', []),
+            (peers, '', wan), (peers, 'wan', []),
         ]:
-            result = subprocess.run(['sh', '-c', mock + body], text=True,
-                                    env={'marker': str(marker), 'old': old},
-                                    capture_output=True, check=True)
-            expected = ['DELETE'] + ['system.ntp.server=' + x for x in peers.split()]
-            self.assertEqual(result.stdout.splitlines(), expected if migrate else [], old)
+            result = subprocess.run(['sh', '-c', mock + script.read_text()], text=True,
+                                    env={'old': old, 'iface': iface}, capture_output=True, check=True)
+            self.assertEqual(result.stdout.splitlines(), writes + (['commit system'] if writes else []), old)
 
     def test_wifi_keys_by_band(self):
         text = (ROOT / 'files/etc/uci-defaults/90-acrh17').read_text()
