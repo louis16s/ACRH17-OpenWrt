@@ -72,6 +72,13 @@ jobs:
           # The overlay keeps the mode it was copied with, so every script has
           # to be executable here regardless of what git recorded.
           chmod 755 overlay/usr/libexec/*
+          # Both variants use this attempt's start, even when runners start minutes apart.
+          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" --jq '.run_started_at')
+          sha=$(git rev-parse HEAD)
+          python3 scripts/fast_version.py imagebuilder overlay "$started" "$sha" | tee artifacts/version.txt
+          version=$(sed -n 's/^version=//p' artifacts/version.txt)
+          epoch=$(date -u -d "$started" +%s)
+          version_args=("CONFIG_VERSION_NUMBER=$version" "CONFIG_VERSION_CODE=${sha:0:7}" "SOURCE_DATE_EPOCH=$epoch")
           packages=$(python3 - <<'PY'
           from pathlib import Path
           import re
@@ -102,7 +109,7 @@ jobs:
               packages=${packages/ uuplugin / ${ipks[0]} }
               ;;
           esac
-          make -C imagebuilder image PROFILE=asus_rt-ac42u PACKAGES="$packages" FILES="$PWD/overlay" 2>&1 | tee fast-build.log
+          make -C imagebuilder image "${version_args[@]}" PROFILE=asus_rt-ac42u PACKAGES="$packages" FILES="$PWD/overlay" 2>&1 | tee fast-build.log
           python3 scripts/verify-artifacts.py imagebuilder/bin/targets/ipq40xx/generic --sysupgrade-only
           python3 scripts/verify-ui.py overlay imagebuilder/bin/targets/ipq40xx/generic
           cp -a imagebuilder/bin/targets/ipq40xx/generic/. artifacts/
