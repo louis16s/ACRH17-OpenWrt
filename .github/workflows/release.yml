@@ -1,0 +1,102 @@
+name: Publish RT-ACRH17 firmware
+on:
+  workflow_call:
+    inputs:
+      matrix:
+        type: string
+        required: true
+      prefix:
+        type: string
+        required: true
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download matrix firmware artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: ${{ inputs.prefix }}-*-${{ github.run_id }}
+          path: release-input
+          merge-multiple: false
+
+      - name: Publish sysupgrade binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_MATRIX: ${{ inputs.matrix }}
+          ARTIFACT_PREFIX: ${{ inputs.prefix }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir release-assets
+          [[ "$ARTIFACT_PREFIX" == RT-ACRH17 || "$ARTIFACT_PREFIX" == fast-firmware ]] || { echo "Release validation failed at line $LINENO" >&2; exit 1; }
+          jq -e '([.include[].id] | sort) == ["immortalwrt-campus","openwrt-campus"]' <<< "$BUILD_MATRIX" >/dev/null
+          stamp=""
+          shopt -s nullglob
+          variants="$(jq -er '.include[] | [.id, .sha] | @tsv' <<< "$BUILD_MATRIX")"
+          assets=()
+          while IFS=$'\t' read -r variant sha; do
+            artifact="release-input/${ARTIFACT_PREFIX}-${variant}-${GITHUB_RUN_ID}"
+            images=("$artifact"/*-asus_rt-ac42u-squashfs-sysupgrade.bin)
+            if [ "${#images[@]}" -ne 1 ]; then
+              echo "Expected one RT-ACRH17 sysupgrade image for $variant" >&2
+              exit 1
+            fi
+            if [ "$(cat "$artifact/project-commit.txt")" != "$sha" ]; then
+              echo "Firmware source commit mismatch for $variant" >&2
+              exit 1
+            fi
+            filename="$(basename "${images[0]}")"
+            [[ "$filename" == "${variant%-campus}-ipq40xx-generic-asus_rt-ac42u-squashfs-sysupgrade.bin" ]] || { echo "Release validation failed at line $LINENO" >&2; exit 1; }
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Release validation failed at line $LINENO" >&2; exit 1; }
+            grep -Fxq "revision=${sha:0:7}" "$artifact/version.txt"
+            version=$(sed -n 's/^version=//p' "$artifact/version.txt")
+            [[ "$version" =~ -([0-9]{8}-[0-9]{4})$ ]] || { echo "Release validation failed at line $LINENO" >&2; exit 1; }
+            current="${BASH_REMATCH[1]}"
+            [[ -z "$stamp" || "$stamp" == "$current" ]] || { echo "Release validation failed at line $LINENO" >&2; exit 1; }
+            stamp="$current"
+            expected="$(awk -v name="$filename" '$2 == name || $2 == "*" name { print $1 }' "$artifact/sha256sums")"
+            actual="$(sha256sum -- "${images[0]}")"
+            if [ "$expected" != "${actual%% *}" ]; then
+              echo "Firmware checksum mismatch for $variant" >&2
+              exit 1
+            fi
+            destination="release-assets/${variant}-${filename}"
+            cp "${images[0]}" "$destination"
+            assets+=("$destination")
+          done <<< "$variants"
+          [[ ${#assets[@]} == 2 ]] || { echo "Release validation failed at line $LINENO" >&2; exit 1; }
+          (cd release-assets && sha256sum -- *.bin > sha256sums)
+          assets+=(release-assets/sha256sums)
+          tag="build-${GITHUB_RUN_ID}"
+          kind="完整编译"
+          if [[ "$ARTIFACT_PREFIX" == fast-firmware ]]; then kind="快速打包"; fi
+          title="RT-ACRH17 · ${kind} · ${stamp}"
+          cat > release-notes.md <<EOF
+          OpenWrt 24.10 / ImmortalWrt 24.10 · ${kind} · 北京时间 ${stamp}
+
+          请按现有系统选择对应的 sysupgrade.bin，并使用 sha256sums 校验。仅适用于兼容的升级环境。
+          EOF
+          # Resume a partial draft without deleting the release or its tag.
+          if draft="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"; then
+            if [ "$draft" = false ]; then
+              echo "Release $tag is already published"
+              exit 0
+            fi
+            [ "$draft" = true ]
+          else
+            gh release create "$tag" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "$title" \
+              --notes-file release-notes.md \
+              --draft
+          fi
+          gh release upload "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          # Refuse to publish unexpected attachments, including leftovers from a draft.
+          expected_names=$(cd release-assets && printf '%s\n' *.bin sha256sums | LC_ALL=C sort)
+          actual_names=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | LC_ALL=C sort)
+          [[ "$actual_names" == "$expected_names" ]] || { echo "Unexpected release assets" >&2; exit 1; }
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "$title" --notes-file release-notes.md --draft=false

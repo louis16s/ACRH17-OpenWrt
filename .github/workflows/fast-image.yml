@@ -26,23 +26,52 @@ concurrency:
   group: acrh17-fast-${{ github.ref }}-${{ github.run_id }}
   cancel-in-progress: false
 jobs:
-  image:
+  resolve:
     if: github.event_name != 'push' || contains(github.event.head_commit.message, '[fast-image]')
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.refs.outputs.matrix }}
+    env:
+      SELECTED_VARIANT: ${{ inputs.variant || 'both' }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: refs
+        name: Resolve immutable variant commits
+        run: |
+          python3 - <<'PYTHON'
+          import json, os, subprocess
+          variants = [
+              ('openwrt-campus', 'codex/openwrt-24.10', 'OpenWrt 24.10 Campus · mwan3 available'),
+              ('immortalwrt-campus', 'codex/immortalwrt-24.10', 'ImmortalWrt 24.10 Campus · mwan3 available'),
+          ]
+          selected = os.environ['SELECTED_VARIANT']
+          if selected != 'both':
+              variants = [v for v in variants if v[0] == selected]
+          refs = dict(line.split()[::-1] for line in subprocess.check_output(
+              ['git', 'ls-remote', 'origin', *['refs/heads/' + ref for _, ref, _ in variants]], text=True).splitlines())
+          matrix = {'include': [dict(id=id, ref=ref, label=label,
+              sha=os.environ['GITHUB_SHA'] if ref == os.environ['GITHUB_REF_NAME'] else refs['refs/heads/' + ref])
+              for id, ref, label in variants]}
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              output.write('matrix=' + json.dumps(matrix) + '\n')
+          print(json.dumps(matrix, indent=2))
+          PYTHON
+
+  image:
+    needs: resolve
     strategy:
       fail-fast: false
-      matrix:
-        variant: ${{ fromJSON((github.event_name == 'push' || inputs.variant == 'both') && '["openwrt-campus","immortalwrt-campus"]' || format('["{0}"]', inputs.variant)) }}
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
       BASE_RUN: ${{ inputs.base_run }}
-      VARIANT: ${{ matrix.variant }}
-      VARIANT_REF: ${{ fromJSON('{"openwrt-campus":"codex/openwrt-24.10","immortalwrt-campus":"codex/immortalwrt-24.10"}')[matrix.variant] }}
+      VARIANT: ${{ matrix.id }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.VARIANT_REF }}
+          ref: ${{ matrix.sha }}
       - name: Validate and download matching baseline
         run: |
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
@@ -117,10 +146,21 @@ jobs:
           git rev-parse HEAD > artifacts/project-commit.txt
       - uses: actions/upload-artifact@v7
         with:
-          name: fast-firmware-${{ matrix.variant }}-${{ github.run_id }}
+          name: fast-firmware-${{ matrix.id }}-${{ github.run_id }}
           path: artifacts/
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: fast-logs-${{ matrix.variant }}-${{ github.run_id }}
+          name: fast-logs-${{ matrix.id }}-${{ github.run_id }}
           path: fast-build.log
+
+  release:
+    needs: [resolve, image]
+    if: needs.image.result == 'success' && (github.event_name == 'push' || inputs.variant == 'both')
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/release.yml
+    with:
+      matrix: ${{ needs.resolve.outputs.matrix }}
+      prefix: fast-firmware
