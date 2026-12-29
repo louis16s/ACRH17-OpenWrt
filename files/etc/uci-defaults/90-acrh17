@@ -14,35 +14,16 @@ if [ "$(uci -q get luci.main.mediaurlbase)" = '/luci-static/argon' ]; then
 	uci -q set luci.main.mediaurlbase='/luci-static/footstrap'
 	uci -q commit luci
 fi
-# Numeric peers allow time sync before SmartDNS can validate DoH certificates.
-configure_acrh17_ntp() {
-	uci -q set system.ntp=timeserver || return 1
-	uci -q delete system.ntp.server
-	for peer in 121.199.69.55 203.107.6.88 8.149.241.96 \
-		ntp.tencent.com ntp1.aliyun.com ntp.ntsc.ac.cn cn.ntp.org.cn; do
-		uci -q add_list system.ntp.server="$peer" || return 1
-	done
-	uci -q commit system
-}
 # Keep retained passwords and LAN/Wi-Fi configuration on sysupgrade.
 # The service autostart policy above also applies to retained installations.
 # Older project images have no marker, but a configured root password is an
 # upgrade signal (the pinned clean images have an empty root password).
 if [ "$(uci -q get acrh17.settings.defaults_applied)" = 1 ] ||
    awk -F: '$1 == "root" && $2 != "" { found=1 } END { exit !found }' /etc/shadow; then
-	# Match known legacy profiles only, including the interim single-IP fix.
-	case "$(uci -q get system.ntp.server)" in
-		'120.25.108.11 ntp.aliyun.com ntp.tencent.com pool.ntp.org'|\
-		'ntp.tencent.com ntp1.aliyun.com ntp.ntsc.ac.cn cn.ntp.org.cn'|\
-		'121.199.69.55 ntp.tencent.com ntp1.aliyun.com ntp.ntsc.ac.cn cn.ntp.org.cn'|\
-		'0.openwrt.pool.ntp.org 1.openwrt.pool.ntp.org 2.openwrt.pool.ntp.org 3.openwrt.pool.ntp.org')
-			configure_acrh17_ntp || exit 1 ;;
-	esac
 	uci -q set acrh17.settings.defaults_applied='1'
 	uci -q commit acrh17
 	exit 0
 fi
-configure_acrh17_ntp || exit 1
 uci -q set network.lan.ipaddr='192.168.5.1'
 uci -q set firewall.@defaults[0].flow_offloading='0'
 uci -q set firewall.@defaults[0].flow_offloading_hw='0'
