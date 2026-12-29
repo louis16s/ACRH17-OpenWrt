@@ -101,6 +101,8 @@ MBIM 调制解调器应选择 LuCI 的 MBIM 协议并填写运营商提供的 AP
 
 ### 快速打包
 
+快速包使用本次打包开始时的北京时间（格式 `YYYYMMDD-HHMM`），同一轮的两版共用时间戳。可在 LuCI「状态 → 概览」或 SSH 登录横幅查看，并与产物中的 `version.txt` 对照。提交号取自各分支本次打包的代码，内核版本和上游源码修订号沿用完整构建。
+
 在 Actions 打开 [Fast RT-ACRH17 image](https://github.com/louis16s/ACRH17-OpenWrt/actions/workflows/fast-image.yml)，选择 Run workflow。填写仍保留基线产物的成功完整构建 ID（运行链接末尾的数字），默认选项 `both` 并行打包两个分支，也可只选一个。完成后在该次运行的 Artifacts 下载对应的 `fast-firmware`。
 
 - LuCI 页面、主题模板和静态资源按路由器上的安装路径放在 `files/`，例如 `files/usr/share/ucode/luci/template/themes/footstrap/footer.ut`。
