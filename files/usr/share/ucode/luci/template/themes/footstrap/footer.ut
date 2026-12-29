@@ -27,6 +27,28 @@
 				</footer>
 			</main>{# /.fs-main #}
 		</div>{# /.fs-shell #}
+		<script>
+		document.addEventListener('luci-loaded', function () {
+			if (!L.env.sessionid || !L.env.token) return;
+			const key = 'acrh17.time-notice.v1';
+			let storage;
+			try {
+				storage = window.localStorage;
+				if (storage.getItem(key)) return;
+			} catch (_) {
+				try {
+					storage = window.sessionStorage;
+					if (storage.getItem(key)) return;
+				} catch (_) { return; }
+			}
+			L.ui.addNotification(null, E('p', {}, [
+				'如果网络无法正常连接，请同步路由器时间。',
+				E('a', { href: L.url('admin', 'system', 'system') }, '打开系统设置'),
+				'，点击「与浏览器同步」。'
+			]), 'info');
+			try { storage.setItem(key, '1'); } catch (_) {}
+		}, { once: true });
+		</script>
 		<script>L.require('menu-footstrap');L.require('fs-select')</script>
 		{% endif %}
 	</body>
