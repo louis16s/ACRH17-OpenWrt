@@ -5,16 +5,24 @@
 [查看 GitHub Actions 构建与固件](https://github.com/louis16s/ACRH17-OpenWrt/actions)
  · [下载升级镜像](https://github.com/louis16s/ACRH17-OpenWrt/releases)
 
+## 两个版本怎么选？
+
+**第一次使用，建议选 OpenWrt Campus。已经用上其中一版且运行正常，升级时继续选同一版。** 例如，现在用的是 ImmortalWrt，就下载文件名以 `immortalwrt-campus-` 开头的固件。
+
+在路由器后台打开「状态 → 概览」，查看「固件版本」。两个版本都适用于 RT-ACRH17，文件名里的 `asus_rt-ac42u` 是这台路由器使用的设备配置名。
+
+| 后台显示的系统 | 下载文件名前缀 | 对应源码分支 |
+| --- | --- | --- |
+| OpenWrt | `openwrt-campus-` | [OpenWrt 24.10](https://github.com/louis16s/ACRH17-OpenWrt/tree/codex/openwrt-24.10) |
+| ImmortalWrt | `immortalwrt-campus-` | [ImmortalWrt 24.10](https://github.com/louis16s/ACRH17-OpenWrt/tree/codex/immortalwrt-24.10) |
+
+**日常功能相同。** 两版都带中文 LuCI、Footstrap 主题、UA3F、UU 加速器、IPv6 和多 WAN。默认接一条网线即可使用，多 WAN 默认关闭。
+
+**区别在系统来源。** OpenWrt 版基于 OpenWrt 原项目，ImmortalWrt 版基于它的衍生项目。两边分别使用各自的系统源码、软件包和 LuCI，因此系统补丁、软件版本和个别设置页面可能有差异。没有证据表明其中一版在这台设备上一定更快。安装额外插件时请使用当前系统的软件源，尤其不要混装另一版的内核模块。
+
 ## 下载与升级
 
-在 [Releases](https://github.com/louis16s/ACRH17-OpenWrt/releases) 中选择一次构建，下载所需版本的 `*squashfs-sysupgrade.bin` 和同一 Release 的 `sha256sums`。
-
-| 固件 | 维护分支 |
-| --- | --- |
-| OpenWrt Campus | `codex/openwrt-24.10` |
-| ImmortalWrt Campus | `codex/immortalwrt-24.10` |
-
-两版共用校园网功能与默认配置。常规升级可沿用路由器当前安装的发行版。
+在 [Releases](https://github.com/louis16s/ACRH17-OpenWrt/releases) 中按上表选择一个 `*squashfs-sysupgrade.bin` 和同一 Release 的 `sha256sums`。如果路由器还在运行华硕原厂系统，请先看下方的原厂安装说明，不要直接上传升级镜像。
 
 1. 在 LuCI「系统 → 备份与升级」下载配置备份。
 2. 校验下载文件。Linux 使用 `sha256sum 固件文件名.bin`，macOS 使用 `shasum -a 256 固件文件名.bin`，将输出与 `sha256sums` 中同名文件的值比对。
@@ -30,14 +38,14 @@
 | --- | --- |
 | LuCI 地址 | `https://192.168.5.1` |
 | 用户名 / 密码 | `root` / `password` |
-| 2.4 GHz Wi-Fi | `ACRH17-2.4G`，HT20，WPA2-PSK 密码 `louis16s` |
-| 5 GHz Wi-Fi | `ACRH17-5G`，VHT80，WPA2-PSK 密码 `password` |
+| 2.4 GHz Wi-Fi | `ACRH17-2.4G`，自动信道，HT20，WPA2-PSK 密码 `louis16s` |
+| 5 GHz Wi-Fi | `ACRH17-5G`，自动信道，VHT80，WPA2-PSK 密码 `password` |
 | 无线国家码 | `AU` |
 | 时区 | `Asia/Shanghai`（UTC+8） |
 
-以上密码仅用于全新安装或恢复出厂设置。保留配置升级会沿用现有密码。首次登录后请修改管理密码和两个频段的公开默认密码。
+以上密码仅用于全新安装或恢复出厂设置。保留配置升级会沿用现有密码和信道。若原先固定了信道，可在「网络 → 无线」分别编辑两个频段，将「信道」改为「自动」并保存应用。首次登录后请修改管理密码和两个频段的公开默认密码。
 
-首次联网时，路由器可直接向 `121.199.69.55`、`203.107.6.88`、`8.149.241.96` 请求授时，无需先解析域名。校准时间后，SmartDNS 可正常验证 DoH 证书。保留配置升级会迁移已知旧授时列表，其他自定义列表保持原样。
+开机后需先连通外网才能校准时间。如果校时服务先于 WAN 启动且尚未同步，WAN 首次上线时会重启一次校时服务。首次联网时，路由器可直接向 `121.199.69.55`、`203.107.6.88`、`8.149.241.96` 请求授时，无需先解析域名。校准时间后，SmartDNS 可正常验证 DoH 证书。保留配置升级会迁移已知旧授时列表，其他自定义列表保持原样。
 
 首次安装使用自签名 HTTPS 证书。SSH 仅限 LAN 密钥登录，请先在 LuCI 系统管理中添加自己的公钥。保留配置升级沿用原有设置。
 
