@@ -17,7 +17,7 @@ class FastBaseTests(unittest.TestCase):
         self.root = Path(tmp.name)
         self.ui = runpy.run_path(str(SCRIPT))['UI']
         for name in ['sources.env', 'configs/acrh17.config', 'scripts/prepare.sh',
-                     'scripts/patch-theme.py', 'package/uuplugin/Makefile',
+                     'scripts/patch-theme.py', 'scripts/mwan3-hotplug.patch', 'package/uuplugin/Makefile',
                      'package/uuplugin/files/etc/init.d/uuplugin', 'files/etc/config/acrh17',
                      *['package/uuplugin/files/' + p for p in self.ui]]:
             path = self.root / name
@@ -58,6 +58,11 @@ class FastBaseTests(unittest.TestCase):
                 path.write_text('original')
         (self.root / 'files/etc/config/acrh17').unlink()
         self.assertIn('Overlay files removed', self.stage().stderr)
+
+    def test_feed_patch_requires_new_packages(self):
+        path = self.root / 'scripts/mwan3-hotplug.patch'
+        path.write_text('changed')
+        self.assertIn('Full build required: scripts/mwan3-hotplug.patch', self.stage().stderr)
 
     def test_theme_credit(self):
         footer = ROOT / 'files/usr/share/ucode/luci/template/themes/footstrap/footer.ut'

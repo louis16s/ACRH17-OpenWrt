@@ -1,10 +1,25 @@
-<%
--- 用 Template 而不是 CBI DummyValue，才能给出一块真正的 <pre>。
--- dashboard.css 由 dashboard.htm 载入，CBI 模型总是先 append 那一个。
-local pcdata = require "luci.xml".pcdata
-local lines = self.lines or ""
-%>
-<details class="uu-logs">
+<details class="uu-logs" data-url="<%=require("luci.xml").pcdata(self.url)%>">
 	<summary>插件日志</summary>
-	<pre><%=pcdata(lines ~= "" and lines or "暂无日志")%></pre>
+	<pre></pre>
 </details>
+<script>
+(function (panel) {
+	const output = panel.querySelector('pre');
+	let loading = false;
+	panel.addEventListener('toggle', async function () {
+		if (!panel.open || loading) return;
+		loading = true;
+		output.textContent = '正在读取…';
+		try {
+			const response = await fetch(panel.dataset.url, {cache: 'no-store'});
+			if (!response.ok || !(response.headers.get('content-type') || '').startsWith('text/plain'))
+				throw new Error();
+			output.textContent = (await response.text()).trim() || '暂无日志';
+		} catch (_) {
+			output.textContent = '读取失败，请重新展开。';
+		} finally {
+			loading = false;
+		}
+	});
+})(document.currentScript.previousElementSibling);
+</script>

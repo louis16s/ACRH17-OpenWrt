@@ -157,5 +157,51 @@ class FootstrapVersionPatchTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
 
 
+class SmartDnsPatchTests(unittest.TestCase):
+    def test_default_and_explicit_device_lists(self):
+        patch = Path(__file__).resolve().parents[1] / 'scripts/smartdns-loopback.patch'
+        old = ('\t[ ! -z "$devices" ] && devices="$devices lo"\n'
+               '\t[ -z "$devices" ] && devices="-"\n')
+        with tempfile.TemporaryDirectory() as tmp:
+            init = Path(tmp) / 'package/openwrt/files/etc/init.d/smartdns'
+            init.parent.mkdir(parents=True)
+            init.write_text('devices="$1"\n' + old + 'echo "$devices"\n')
+            subprocess.run(['patch', '-p1', '-i', str(patch)], cwd=tmp, check=True,
+                           capture_output=True)
+            for devices, expected in [('', '-'), ('lo', 'lo'), ('br-lan', 'br-lan lo'),
+                                      ('lo br-lan', 'lo br-lan'), ('br-lan lo', 'br-lan lo'),
+                                      ('wlo', 'wlo lo')]:
+                with self.subTest(devices=devices):
+                    result = subprocess.check_output(['sh', str(init), devices], text=True)
+                    self.assertEqual(result.strip(), expected)
+
+    def test_service_state_is_only_committed_on_change_or_migration(self):
+        scripts = Path(__file__).resolve().parents[1] / 'scripts'
+        for variant in ('openwrt', 'immortalwrt'):
+            patch = (scripts / f'smartdns-state-{variant}.patch').read_text()
+            body = '\n'.join(line[1:] for line in patch.splitlines()[3:] if line.startswith('+'))
+            prelude = """
+uci() {
+    case "$*" in
+        'commit smartdns') echo commit ;;
+        '-q batch') cat >/dev/null ;;
+    esac
+}
+old_port=6053
+old_enabled=1
+old_auto_set_dnsmasq=0
+port=6053
+enabled=1
+auto_set_dnsmasq=0
+redirect=
+uci_batch=
+"""
+            for change in ('', 'port=6153', 'enabled=0', 'auto_set_dnsmasq=1',
+                           'redirect=none; uci_batch=migrating'):
+                with self.subTest(variant=variant, change=change):
+                    output = subprocess.check_output(['sh', '-c', prelude + change + '\n' + body], text=True)
+                    self.assertEqual(output.splitlines(), ['commit'] if change else [])
+
+
 if __name__ == "__main__":
     unittest.main()

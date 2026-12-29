@@ -1,0 +1,17 @@
+--- a/package/openwrt/files/etc/init.d/smartdns
++++ b/package/openwrt/files/etc/init.d/smartdns
+@@ -618,7 +618,7 @@ load_service()
+-	uci -q delete smartdns.@smartdns[0].old_port
+-	uci -q delete smartdns.@smartdns[0].old_enabled
+-	uci -q delete smartdns.@smartdns[0].old_auto_set_dnsmasq
+-	uci -q set smartdns.@smartdns[0].old_port="$port"
+-	uci -q set smartdns.@smartdns[0].old_enabled="$enabled"
+-	uci -q set smartdns.@smartdns[0].old_auto_set_dnsmasq="$auto_set_dnsmasq"
+-	uci commit smartdns
++	if [ -n "$redirect" ] || [ "$old_port" != "$port" ] ||
++	   [ "$old_enabled" != "$enabled" ] || [ "$old_auto_set_dnsmasq" != "$auto_set_dnsmasq" ]; then
++		uci -q set smartdns.@smartdns[0].old_port="$port"
++		uci -q set smartdns.@smartdns[0].old_enabled="$enabled"
++		uci -q set smartdns.@smartdns[0].old_auto_set_dnsmasq="$auto_set_dnsmasq"
++		uci commit smartdns
++	fi

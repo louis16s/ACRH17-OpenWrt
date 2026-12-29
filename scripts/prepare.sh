@@ -14,6 +14,17 @@ case "$OPENWRT_REPOSITORY" in
 esac
 # mwan3_init creates the directory that service_running checks.
 patch -p1 < "$PROJECT/scripts/mwan3-hotplug.patch"
+# The SmartDNS init script is in the upstream tarball, not the feed checkout.
+sd_patches=feeds/packages/net/smartdns/patches
+case "$PACKAGES_REPOSITORY" in
+ *immortalwrt*) sd_variant=immortalwrt ;;
+ *openwrt*) sd_variant=openwrt ;;
+ *) echo "Unsupported SmartDNS feed: $PACKAGES_REPOSITORY" >&2; exit 1 ;;
+esac
+test -f feeds/packages/net/smartdns/Makefile
+mkdir -p "$sd_patches"
+cp "$PROJECT/scripts/smartdns-state-$sd_variant.patch" "$sd_patches/998-acrh17-state.patch"
+cp "$PROJECT/scripts/smartdns-loopback.patch" "$sd_patches/999-acrh17-loopback.patch"
 [ ! -e package/UA3F ] || { echo 'UA3F directory already exists' >&2; exit 1; }
 fetch_source() {
  git -c init.defaultBranch=main init "$3" >/dev/null

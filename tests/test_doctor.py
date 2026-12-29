@@ -351,11 +351,14 @@ sys.exit(1)
 
     # ---- 运行
 
-    def run(self, *args, mode='check'):
+    def run(self, *args, mode=None):
         env = dict(os.environ)
         env['PATH'] = str(self.bin) + os.pathsep + env['PATH']
         env['ACRH17_DOCTOR_ROOT'] = str(self.root)
-        env['ACRH17_DOCTOR_MODE'] = mode
+        env.pop('ACRH17_DOCTOR_MODE', None)
+        env.pop('ACRH17_DOCTOR_FIX_WIFI', None)
+        if mode:
+            env['ACRH17_DOCTOR_MODE'] = mode
         return subprocess.run(['sh', str(DOCTOR), *args], env=env, text=True,
                               capture_output=True)
 
@@ -569,6 +572,7 @@ class DetectionTests(DoctorTestCase):
         f.uci['smartdns.@smartdns[0].enabled'] = '0'
         key = 'dhcp.@dnsmasq[0].server'
         f.uci[key] = '192.0.2.1'
+        f.uci['dhcp.@dnsmasq[0].noresolv'] = '0'
         f.save_uci()
         (f.root / 'etc/rc.d/S95smartdns').unlink(missing_ok=True)
         result = f.run(mode='fix')
@@ -577,6 +581,49 @@ class DetectionTests(DoctorTestCase):
         self.assertNotIn('smartdns enable', f.init_calls())
         self.assertNotIn('smartdns restart', f.init_calls())
         self.assertNotIn('127.0.0.1#6053', f.uci_now()[key])
+
+        self.assertEqual(f.uci_now()['dhcp.@dnsmasq[0].noresolv'], '0')
+        self.assertNotIn('dnsmasq restart', f.init_calls())
+
+    def test_dns_repair_requires_a_udp_listener_and_restarts_once(self):
+        f = self.fixture
+        server = 'dhcp.@dnsmasq[0].server'
+        noresolv = 'dhcp.@dnsmasq[0].noresolv'
+        f.uci.pop(server)
+        f.uci[noresolv] = '0'
+        f.save_uci()
+        result = f.run(mode='fix')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('保留当前 dnsmasq 上游', result.stdout)
+        self.assertNotIn(server, f.uci_now())
+        self.assertEqual(f.uci_now()[noresolv], '0')
+        f.command('netstat', '#!/bin/sh\necho "udp 0 0 0.0.0.0:6053 0.0.0.0:*"\n')
+        result = f.run(mode='fix')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(f.uci_now()[server], '127.0.0.1#6053')
+        self.assertEqual(f.uci_now()[noresolv], '1')
+        self.assertEqual(f.init_calls().count('dnsmasq restart'), 1)
+
+    def test_check_never_writes_wifi_or_falls_back_to_an_unintended_host(self):
+        self.fixture.uci['wireless.radio0.htmode'] = 'NOHT'
+        self.fixture.save_uci()
+        before = self.fixture.snapshot()
+        for args in [('check', '--fix-wifi'), ('--fix-wifi', 'check'), ('fix', '--host'), ('fix', '--host=')]:
+            self.assertEqual(self.fixture.run(*args).returncode, 2, args)
+        self.assertEqual(self.fixture.snapshot(), before)
+
+    def test_memory_and_command_count_use_allocated_bytes_and_named_commands(self):
+        f = self.fixture
+        f.write('sys/block/zram0/mm_stat', '8388608 1048576 2097152 0 2097152 1 0 0\n')
+        f.write('tmp/uu/uu.conf', 'test\n')
+        for i in range(5):
+            f.uci[f'luci.@command[{i}]'] = 'command'
+            f.uci[f'luci.@command[{i}].command'] = 'true'
+        f.save_uci()
+        out = f.run().stdout
+        self.assertIn('zram 实际占用 2048 KiB', out)
+        self.assertIn('UU 临时目录占用', out)
+        self.assertIn('自定义命令 5 条', out)
 
     def test_running_channel_is_parsed_from_iwinfo(self):
         # 信道在 Mode 行的中间，不是行首；iwinfo 的续行也不该被当成网卡名。

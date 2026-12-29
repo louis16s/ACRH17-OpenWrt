@@ -2,6 +2,7 @@ from pathlib import Path
 import hashlib
 import io
 import subprocess
+import shutil
 import tarfile
 import tempfile
 import unittest
@@ -61,3 +62,57 @@ class ArtifactTests(unittest.TestCase):
         result = self.verify()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('Excluded package installed: libustream-openssl', result.stderr)
+
+
+@unittest.skipUnless(shutil.which('mksquashfs') and shutil.which('unsquashfs'),
+                     'squashfs-tools required for image content checks')
+class PackagedFilesTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.uu = self.root / 'package/uuplugin/files'
+        self.overlay = self.root / 'files'
+        self.version = self.root / 'version.txt'
+        self.version.write_text('version=24.10-SNAPSHOT-20261230-0018\nrevision=123abcd\n')
+        files = {
+            'etc/openwrt_release': "DISTRIB_RELEASE='24.10-SNAPSHOT-20261230-0018'\n",
+            'etc/openwrt_version': '123abcd\n',
+            'etc/banner': 'test banner',
+            'usr/lib/os-release': 'test version',
+            'etc/uci-defaults/90-acrh17': 'test defaults',
+            'lib/upgrade/uuplugin.sh': 'test hook',
+        }
+        for name, data in files.items():
+            for base in (self.root / 'tree', self.uu if name.startswith('lib/') else self.overlay):
+                (base / name).parent.mkdir(parents=True, exist_ok=True)
+                (base / name).write_text(data)
+        rootfs = self.root / 'squashfs'
+        subprocess.run(['mksquashfs', self.root / 'tree', rootfs, '-noappend',
+                        '-processors', '1', '-no-progress'], check=True, capture_output=True)
+        image = self.root / 'test-asus_rt-ac42u-squashfs-sysupgrade.bin'
+        with tarfile.open(image, 'w') as archive:
+            archive.add(rootfs, arcname='sysupgrade-asus_rt-ac42u/root')
+
+    def verify(self, *args):
+        return subprocess.run(['python3', str(SCRIPT.with_name('verify-ui.py')), 'files', '.', *args],
+                              cwd=self.root, capture_output=True, text=True)
+
+    def test_full_build_detects_stale_backend_and_wrong_stamp(self):
+        args = ('--full-version', 'version.txt')
+        for name in ('etc/openwrt_release', 'etc/openwrt_version', 'etc/banner', 'usr/lib/os-release'):
+            (self.overlay / name).unlink()
+        result = self.verify(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (self.uu / 'lib/upgrade/uuplugin.sh').write_text('updated hook')
+        self.assertIn('Packaged file mismatch: lib/upgrade/uuplugin.sh', self.verify(*args).stderr)
+        self.version.write_text('version=old\nrevision=123abcd\n')
+        self.assertIn('does not match version.txt', self.verify(*args).stderr)
+
+    def test_fast_build_detects_stale_defaults_and_missing_version(self):
+        result = self.verify()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (self.overlay / 'etc/uci-defaults/90-acrh17').write_text('updated defaults')
+        self.assertIn('Packaged file mismatch: etc/uci-defaults/90-acrh17', self.verify().stderr)
+        (self.overlay / 'etc/banner').unlink()
+        self.assertIn('Missing firmware version override', self.verify().stderr)
