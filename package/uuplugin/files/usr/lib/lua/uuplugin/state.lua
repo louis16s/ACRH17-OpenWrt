@@ -1,57 +1,56 @@
--- /proc/net/tcp 的解析，用来回答一个具体问题：插件的云端控制通道是不是真的
--- 建起来了。
---
--- 这里只做纯计算。文件读取和 readlink 由调用方传进来，所以 tests/test_uuplugin.py
--- 能用固定样本喂它，而不是只能在路由器上验证。页面之所以值得单独算这一项：
--- 进程活着不等于通道在，「已连接」写错方向比不写更糟，而 ESTABLISHED 只说明
--- 某条连接存在，必须再确认这条 socket 的 inode 属于插件的 fd，才能说是它连的。
---
--- /proc/net/tcp 的一行（表头之后）是：
---   sl local_address rem_address st tx:rx tr:tm->when retrnsmt uid timeout inode
--- 其中 local/rem 形如 0100007F:3E80（小端十六进制地址 + 四位十六进制端口），
--- st 为 01 表示 ESTABLISHED。
-
+-- Check the remote port, ESTABLISHED state and ownership. Keep only the
+-- plugin's socket inodes in memory, never the full system-wide TCP tables.
 local M = {}
 
--- 把 text 里所有 "远端端口为 port 且已建立" 的 socket inode 收进 into。
--- 传 into 就能把 tcp 与 tcp6 两张表并进同一个集合。
-function M.established_inodes(text, port, into)
-	into = into or {}
-	local want = string.format("%04X", port)
-
-	for line in (text or ""):gmatch("[^\n]+") do
-		-- 先筛选远端端口和状态，避免为每条无关连接分配字段表。
-		local remote, offset = line:match("^%s*%d+:%s+%S+%s+%x+:(%x+)%s+01%s+()")
-		if remote and remote:upper() == want then
-			local inode = line:match("^%S+%s+%S+%s+%S+%s+%S+%s+%S+%s+(%d+)", offset)
-			if inode and inode ~= "0" then into[inode] = true end
+local function socket_inodes(pids, fs)
+	local sockets = {}
+	for _, pid in ipairs(pids) do
+		local path = "/proc/" .. pid .. "/fd/"
+		local entries = fs.dir(path)
+		if entries then
+			for fd in entries do
+				local target = fs.readlink(path .. fd)
+				local inode = target and target:match("^socket:%[(%d+)%]$")
+				if inode and inode ~= "0" then sockets[inode] = true end
+			end
 		end
 	end
-
-	return into
+	return sockets
 end
 
--- 任意一个 pid 拥有指向 port 的 ESTABLISHED 连接。
-function M.cloud_connected(pids, tables, port, fs)
-	local inodes = {}
-	for _, text in ipairs(tables or {}) do
-		M.established_inodes(text, port, inodes)
-	end
-	if not next(inodes) then return false end
+function M.cloud_connected(pids, port, fs, open)
+	local sockets = socket_inodes(pids, fs)
+	if not next(sockets) then return false end
 
-	for _, pid in ipairs(pids or {}) do
-		local path = "/proc/" .. pid .. "/fd/"
-		-- 进程可能在 pidof 返回后退出。
-		local entries = fs.dir(path)
-		while entries do
-			local fd = entries()
-			if not fd then break end
-			local target = fs.readlink(path .. fd)
-			local inode = target and target:match("^socket:%[(%d+)%]$")
-			if inode and inodes[inode] then return true end
+	local want = string.format("%04X", port)
+	for _, path in ipairs({"/proc/net/tcp", "/proc/net/tcp6"}) do
+		local file = (open or io.open)(path, "r")
+		if file then
+			for line in file:lines() do
+				local remote, offset = line:match("^%s*%d+:%s+%S+%s+%x+:(%x+)%s+01%s+()")
+				if remote and remote:upper() == want then
+					local inode = line:match("^%S+%s+%S+%s+%S+%s+%S+%s+%S+%s+(%d+)", offset)
+					if sockets[inode] then
+						file:close()
+						return true
+					end
+				end
+			end
+			file:close()
 		end
 	end
 	return false
+end
+
+-- The bundled client returns CRLF-separated key:value records from /router.
+-- Other releases may send JSON. Only display the two fields used by LuCI.
+function M.api_fields(body)
+	if not body then return nil end
+	local function field(name)
+		return body:match('"' .. name .. '"%s*:%s*"([^"]*)"')
+			or ("\n" .. body):match("\n" .. name .. ":[ \t]*([^\r\n]+)")
+	end
+	return field("sn"), field("model")
 end
 
 return M

@@ -55,6 +55,16 @@ class DefaultsTests(unittest.TestCase):
         self.assertIn("uci -q set smartdns.@smartdns[0].port='6053'", text)
         self.assertIn("uci -q set smartdns.@smartdns[0].ipv6_server='0'", text)
 
+    def test_fresh_dns_cache_and_rc_order(self):
+        text = (ROOT / 'files/etc/uci-defaults/90-acrh17').read_text()
+        install = text.split('uci -q set network.lan.ipaddr=', 1)[1]
+        self.assertIn("uci -q set dhcp.@dnsmasq[0].cachesize='256'", install)
+        self.assertIn("uci -q set smartdns.@smartdns[0].cache_size='1024'", install)
+        self.assertIn("uci -q delete 'dhcp.@dnsmasq[0].min_cache_ttl'", install)
+        self.assertNotRegex(install, r'(?m)^\s*/etc/init.d/\w+ (?:start|restart|reload)\b')
+        self.assertEqual(install.count("uci -q commit system"), 1)
+        self.assertEqual(install.count("uci -q commit luci"), 1)
+
     def test_fresh_install_hardening(self):
         text = (ROOT / 'files/etc/uci-defaults/90-acrh17').read_text()
         body = text[text.index("uci -q set network.lan.ipaddr="):text.index("uci -q set ua3f.enabled")]

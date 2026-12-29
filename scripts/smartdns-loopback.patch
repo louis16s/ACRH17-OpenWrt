@@ -1,0 +1,10 @@
+--- a/package/openwrt/files/etc/init.d/smartdns
++++ b/package/openwrt/files/etc/init.d/smartdns
+@@ -378,2 +378,5 @@ conf_append_bind()
+-	[ ! -z "$devices" ] && devices="$devices lo"
+-	[ -z "$devices" ] && devices="-"
++	case " $devices " in
++		"  ") devices="-" ;;
++		*" lo "*) ;;
++		*) devices="$devices lo" ;;
++	esac

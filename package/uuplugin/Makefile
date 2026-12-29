@@ -11,7 +11,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=uuplugin
 PKG_VERSION:=14.14.4
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 # The CDN reuses uu.tar.gz across versions. Keep dl/ entries distinct.
 PKG_SOURCE:=uuplugin-$(PKG_VERSION).tar.gz
@@ -86,6 +86,7 @@ define Package/uuplugin/install
 	# 身份在 /etc/uu/id。sysupgrade 的保留清单只按 keep.d 走，默认那几项里没有
 	# /etc，不装这个文件的话，每次 sysupgrade 都会把绑定关系丢掉。
 	$(INSTALL_DIR) $(1)/lib/upgrade/keep.d
+	$(INSTALL_DATA) ./files/lib/upgrade/uuplugin.sh $(1)/lib/upgrade/uuplugin.sh
 	$(INSTALL_DATA) ./files/lib/upgrade/keep.d/uuplugin $(1)/lib/upgrade/keep.d/uuplugin
 
 	$(INSTALL_DIR) $(1)/usr/lib/lua/uuplugin

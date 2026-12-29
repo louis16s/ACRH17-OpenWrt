@@ -12,7 +12,7 @@
 # check 只读。fix 恢复项目默认服务设置；--fix-wifi 可修正无线模式。
 # ACRH17_DOCTOR_ROOT 用于离线测试。
 
-MODE="${ACRH17_DOCTOR_MODE:-check}"
+MODE="${ACRH17_DOCTOR_MODE:-}"
 FIX_WIFI="${ACRH17_DOCTOR_FIX_WIFI:-0}"
 EXPECT_STAMP="${ACRH17_DOCTOR_EXPECT_STAMP:-}"
 ROOT="${ACRH17_DOCTOR_ROOT:-}"
@@ -28,7 +28,7 @@ usage() {
   --host [user@]地址   从开发机远程执行；把本脚本通过 ssh 送到路由器上运行
   --ssh-key 路径       远程模式用的私钥；ssh 只会自动尝试 id_rsa/id_ecdsa/id_ed25519
   --expect-stamp 值    期望的固件版本戳（YYYYMMDD-HHMM），不匹配时报错
-  --fix-wifi           把 2.4G/5G 无线模式修回 HT20/VHT80
+  --fix-wifi           单独修正无线模式，或与 fix 一起使用。不能与 check 同用
   -h, --help           显示本帮助
 EOF
 }
@@ -38,8 +38,15 @@ while [ $# -gt 0 ]; do
 	shift
 	case "$arg" in
 		check|fix) MODE="$arg" ;;
-		--host) HOST="${1:-}"; [ $# -gt 0 ] && shift ;;
-		--host=*) HOST="${arg#--host=}" ;;
+		--host|--host=*)
+			if [ "$arg" = --host ]; then
+				HOST="${1:-}"
+				[ $# -eq 0 ] || shift
+			else
+				HOST="${arg#--host=}"
+			fi
+			case "$HOST" in ''|-*) usage >&2; exit 2 ;; esac
+			;;
 		--ssh-key) SSH_KEY="${1:-}"; [ $# -gt 0 ] && shift ;;
 		--ssh-key=*) SSH_KEY="${arg#--ssh-key=}" ;;
 		--expect-stamp) EXPECT_STAMP="${1:-}"; [ $# -gt 0 ] && shift ;;
@@ -50,8 +57,15 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-# 这个值原样嵌进 ssh 的远程命令串，单引号会破坏引号配对，把剩余部分变成路由器上
-case "$MODE:$FIX_WIFI" in check:0|check:1|fix:0|fix:1) ;; *) exit 2 ;; esac
+# --fix-wifi on its own authorizes only wireless changes.
+case "$MODE:$FIX_WIFI" in
+	:0) MODE=check ;;
+	:1) MODE=wifi ;;
+	check:0|fix:0|fix:1|wifi:1) ;;
+	check:1) echo 'check 只读，请单独使用 --fix-wifi。' >&2; exit 2 ;;
+	*) exit 2 ;;
+esac
+# The expected stamp is quoted in the remote command below.
 case "${EXPECT_STAMP}" in
 	*"'"*) echo '参数里不能有单引号。' >&2; exit 2;;
 esac
@@ -110,8 +124,7 @@ trouble() {
 
 uget() { uci -q get "$1" 2>/dev/null; }
 
-# rc.d 里没有 /etc/rc.d 的 keep.d 条目，sysupgrade 重建 rootfs_data 后服务会回到
-# 启用状态，所以「是否启用」只能看符号链接，不能看 /etc/config 里的选项。
+# The rc.d links reflect the actual boot policy after any sysupgrade restore.
 svc_enabled() {
 	for link in "${ROOT}/etc/rc.d"/S[0-9][0-9]"$1"; do
 		[ -e "$link" ] && return 0
@@ -144,13 +157,13 @@ has_word() {
 PKG_CACHE=''
 load_pkgs() {
 	if [ -z "$PKG_CACHE" ]; then
-		PKG_CACHE="$(opkg list-installed 2>/dev/null | awk '{print $1}')"
+		PKG_CACHE="$(opkg list-installed 2>/dev/null | awk 'NF {printf "%s ", $1}')"
 	fi
 }
 pkg_installed() {
 	load_pkgs
 	[ -n "$PKG_CACHE" ] || return 1
-	printf '%s\n' "$PKG_CACHE" | grep -qx "$1"
+	has_word "$PKG_CACHE" "$1"
 }
 
 # check_sysctl <key> <expected> <file-under-/etc/sysctl.d>
@@ -167,11 +180,13 @@ check_sysctl() {
 	fi
 }
 
-LISTEN_CACHE=''
-listen_snapshot() {
-	if [ -z "$LISTEN_CACHE" ]; then
-		LISTEN_CACHE="$(netstat -lntu 2>/dev/null || ss -lntu 2>/dev/null)"
-	fi
+# Keep only local SmartDNS listeners. netstat and ss use different columns.
+smartdns_listeners() {
+	(netstat -lntu 2>/dev/null || ss -lntu 2>/dev/null) | awk -v udp="${1:-0}" '
+		$1 ~ /^(tcp|udp)[46]?$/ {
+			addr = ($2 ~ /^[0-9]+$/ ? $4 : $5)
+			if (addr ~ /:6053$/ && (!udp || $1 ~ /^udp/)) print addr
+		}'
 }
 
 # ---------------------------------------------------------------- 平台与版本
@@ -223,6 +238,14 @@ group_platform() {
 	[ -n "$load" ] && info "负载 ${load}"
 	avail="$(awk '/^MemAvailable:/ {printf "%d", $2 / 1024}' "${ROOT}/proc/meminfo" 2>/dev/null)"
 	[ -n "$avail" ] && info "可用内存 ${avail} MiB"
+	if [ -r "${ROOT}/sys/block/zram0/mm_stat" ]; then
+		zram_mem="$(awk 'NF >= 3 {printf "%d", $3 / 1024}' "${ROOT}/sys/block/zram0/mm_stat")"
+		[ -z "$zram_mem" ] || info "zram 实际占用 ${zram_mem} KiB"
+	fi
+	if [ -d "${ROOT}/tmp/uu" ]; then
+		uu_tmp="$(du -sk "${ROOT}/tmp/uu" 2>/dev/null | awk '{print $1}')"
+		[ -z "$uu_tmp" ] || info "UU 临时目录占用 ${uu_tmp} KiB"
+	fi
 
 	if [ -d "${ROOT}/overlay" ]; then
 		free_kb="$(df -k "${ROOT}/overlay" 2>/dev/null | tail -n 1 | awk '{print $4}')"
@@ -322,15 +345,14 @@ group_upgrade() {
 group_services() {
 	section '服务开关'
 
-	# /etc/rc.d 不在任何 keep.d 条目里，每次升级都会复位；watchcat 复活后会按
-	# 8.8.8.8 每 6 小时探测并在失败时强制重启。mwan3 可能是用户主动配置的上联。
+	# 保留用户配置的多 WAN 上联。
 	for svc in watchcat ddns mwan3; do
 		if svc_enabled "$svc"; then
 			if [ "$svc" = mwan3 ]; then
 				info 'mwan3 已启用，保留现有多 WAN 服务'
 				continue
 			fi
-			trouble "${svc} 被重新启用了（升级会复位 /etc/rc.d）" \
+			trouble "${svc} 被重新启用了（项目默认关闭）" \
 				"[ -x ${ROOT}/etc/init.d/${svc} ] && ${ROOT}/etc/init.d/${svc} disable && ${ROOT}/etc/init.d/${svc} stop"
 		elif [ -x "${ROOT}/etc/init.d/$svc" ]; then
 			ok "${svc} 未启用"
@@ -382,12 +404,10 @@ group_services() {
 		trouble 'ua3f 已启用但进程不在' "${ROOT}/etc/init.d/ua3f restart"
 	fi
 
-	if [ "$(uget 'smartdns.@smartdns[0].enabled')" != 0 ]; then
-		listen_snapshot
-		if printf '%s\n' "$LISTEN_CACHE" | awk '
-			$1 ~ /^(tcp|udp)[46]?$/ && ($2 ~ /^[0-9]+$/ ? $4 : $5) ~ /:6053$/ { found=1 }
-			END { exit !found }
-		'; then
+	if [ "$(uget 'smartdns.@smartdns[0].enabled')" = 1 ] &&
+	   [ "$(uget 'smartdns.@smartdns[0].port')" = 6053 ]; then
+		sd_listeners="$(smartdns_listeners)"
+		if [ -n "$sd_listeners" ]; then
 			ok 'SmartDNS 在监听 6053'
 		else
 			trouble 'SmartDNS 没有监听项目默认端口 6053' \
@@ -400,7 +420,7 @@ group_services() {
 		sd_dev="$(uget smartdns.@smartdns[0].bind_device_name)"
 		if [ "$sd_bind" = 1 ] && [ "$sd_dev" = lo ]; then
 			ok 'SmartDNS 只收 lo 的查询（bind_device=1, bind_device_name=lo）'
-		elif printf '%s' "$LISTEN_CACHE" | grep -q '127\.0\.0\.1:6053'; then
+		elif printf '%s\n' "$sd_listeners" | grep -qx '127\.0\.0\.1:6053'; then
 			ok 'SmartDNS 监听 127.0.0.1:6053'
 		else
 			trouble "SmartDNS 没绑回环（bind_device=${sd_bind:-未设} name=${sd_dev:-未设}），局域网可直接查 6053" \
@@ -456,21 +476,25 @@ group_network() {
 		fi
 	done
 
-	dns_servers="$(uget dhcp.@dnsmasq[0].server)"
-	if [ "$(uget dhcp.@dnsmasq[0].noresolv)" = 1 ]; then
-		ok 'dnsmasq 不读上游 resolv.conf'
-	else
-		trouble 'dhcp.@dnsmasq[0].noresolv 不是 1' \
-			"uci -q set dhcp.@dnsmasq[0].noresolv=1 && uci -q commit dhcp && ${ROOT}/etc/init.d/dnsmasq restart"
-	fi
-	if [ "$(uget 'smartdns.@smartdns[0].enabled')" != 0 ]; then
-		if [ "$dns_servers" = '127.0.0.1#6053' ]; then
-			ok 'dnsmasq 仅使用本机 SmartDNS'
-		elif [ -z "$dns_servers" ]; then
-			trouble 'dnsmasq 缺少本机 SmartDNS' \
-				"uci -q add_list dhcp.@dnsmasq[0].server='127.0.0.1#6053' && uci -q commit dhcp && ${ROOT}/etc/init.d/dnsmasq restart"
-		else
+	# Never turn off DHCP resolvers before a working local upstream exists.
+	# Commit both options and restart dnsmasq only once.
+	if [ "$(uget 'smartdns.@smartdns[0].enabled')" = 1 ] &&
+	   [ "$(uget 'smartdns.@smartdns[0].port')" = 6053 ]; then
+		dns_servers="$(uget 'dhcp.@dnsmasq[0].server')"
+		noresolv="$(uget 'dhcp.@dnsmasq[0].noresolv')"
+		if [ -n "$dns_servers" ] && [ "$dns_servers" != '127.0.0.1#6053' ]; then
 			fail 'dnsmasq 存在自定义上游，请检查明文 DNS 回退风险'
+		elif [ -n "$dns_servers" ] && [ "$noresolv" = 1 ]; then
+			ok 'dnsmasq 仅使用本机 SmartDNS'
+		elif [ -z "$(smartdns_listeners 1)" ]; then
+			fail 'SmartDNS 尚未监听 UDP 6053，保留当前 dnsmasq 上游'
+		else
+			add_server=''
+			if [ -z "$dns_servers" ]; then
+				add_server="uci -q add_list 'dhcp.@dnsmasq[0].server=127.0.0.1#6053' && "
+			fi
+			trouble 'dnsmasq 尚未配置为只使用本机 SmartDNS' \
+				"${add_server}uci -q set 'dhcp.@dnsmasq[0].noresolv=1' && uci -q commit dhcp && ${ROOT}/etc/init.d/dnsmasq restart"
 		fi
 	fi
 
@@ -566,13 +590,11 @@ group_network() {
 	fi
 
 	# sysctl 来自 /etc/sysctl.d，重启后由 sysctl 服务重新应用，这里同时核对文件与运行值。
-	for file in 90-acrh17-bbr.conf; do
-		if [ -f "${ROOT}/etc/sysctl.d/$file" ]; then
-			ok "sysctl 文件 ${file} 在"
-		else
-			fail "缺少 /etc/sysctl.d/${file}"
-		fi
-	done
+	if [ -f "${ROOT}/etc/sysctl.d/90-acrh17-bbr.conf" ]; then
+		ok 'sysctl 文件 90-acrh17-bbr.conf 在'
+	else
+		fail '缺少 /etc/sysctl.d/90-acrh17-bbr.conf'
+	fi
 	check_sysctl net.ipv4.tcp_congestion_control bbr 90-acrh17-bbr.conf
 	check_sysctl net.core.default_qdisc fq 90-acrh17-bbr.conf
 
@@ -679,8 +701,8 @@ group_wireless() {
 		if [ "$htmode" = "$want_htmode" ]; then
 			ok "${radio} 无线模式 ${want_htmode}"
 		elif [ "$FIX_WIFI" = 1 ]; then
-			uci -q set "wireless.${radio}.htmode=${want_htmode}"
-			if uci -q commit wireless >/dev/null 2>&1; then
+			if uci -q set "wireless.${radio}.htmode=${want_htmode}" &&
+			   uci -q commit wireless >/dev/null 2>&1; then
 				fixed "${radio} 模式改回 ${want_htmode}（需 wifi reload 才生效）"
 			else
 				fail "${radio} 模式改回 ${want_htmode} 失败"
@@ -776,7 +798,7 @@ uuplugin luci-i18n-base-zh-cn kmod-nft-queue kmod-nft-tproxy'
 		fi
 	done
 
-	cmds="$(uci show luci 2>/dev/null | grep -c '^luci\.@command\[')"
+	cmds="$(uci show luci 2>/dev/null | grep -c '^luci\.@command\[[0-9][0-9]*\]\.name=')"
 	if [ "$cmds" -ge 5 ]; then
 		ok "自定义命令 ${cmds} 条"
 	else
@@ -795,15 +817,12 @@ group_logs() {
 		skip '没有 logread'
 		return
 	fi
-	logs="$(logread 2>/dev/null | tail -n 200)"
-	for tag in turboacc; do
-		lines="$(printf '%s' "$logs" | grep "$tag" | tail -n 3)"
-		if [ -n "$lines" ]; then
-			printf '%s\n' "$lines" | while IFS= read -r line; do info "${line}"; done
-		else
-			info "日志里没有 ${tag} 的记录"
-		fi
-	done
+	lines="$(logread -l 200 -e turboacc 2>/dev/null | tail -n 3)"
+	if [ -n "$lines" ]; then
+		printf '%s\n' "$lines" | while IFS= read -r line; do info "$line"; done
+	else
+		info '日志里没有 turboacc 的记录'
+	fi
 	ua3f_log="${ROOT}/var/log/ua3f/ua3f.log"
 	if [ -f "$ua3f_log" ]; then
 		mark_lines="$(grep -c 'SO_MARK' "$ua3f_log" 2>/dev/null)"
@@ -834,7 +853,7 @@ if [ -n "$CHANGES" ]; then
 	printf '本次改动:\n%s' "$CHANGES"
 fi
 if [ "$CNT_FAIL" -gt 0 ]; then
-	if [ "$MODE" = check ]; then
+	if [ "$MODE" != fix ]; then
 		printf '还有 %s 项失败；加 fix 参数重跑可以自动处理其中标了修复命令的部分。\n' "$CNT_FAIL"
 	else
 		printf 'fix 之后仍有 %s 项失败，需要人工处理。\n' "$CNT_FAIL"

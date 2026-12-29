@@ -14,26 +14,14 @@ local function trim(value)
 end
 
 local function readfile(path)
-	return trim(fs.readfile(path) or "")
+	return trim(fs.readfile(path, 4096) or "")
 end
 
--- 运行副本是插件此刻真正在用的值；持久副本是重启后会被回填的那个。两者不同
--- 只会在「刚在 App 里重绑定、还没停过服务」时出现，而重启就会回到旧值，所以
--- 这个差异要显示出来，不能挑一个显示就算了。
+-- App re-binding can change the live identity before the next backup or stop.
 local function read_pair(name)
 	local live = readfile(RUN_DIR .. "/" .. name)
 	local saved = readfile(ID_DIR .. "/" .. name)
 	return live, saved
-end
-
--- 云端通道的判据与运维手册里的 netstat | grep :16000 是同一条：连接处于
--- ESTABLISHED，且这条 socket 的 inode 在插件的 fd 里。只看端口，会在别的进程
--- 恰好连上 16000 时报「已连接」——错在更危险的那一侧。
-local function connected(pids)
-	return uu.cloud_connected(pids, {
-		fs.readfile("/proc/net/tcp") or "",
-		fs.readfile("/proc/net/tcp6") or "",
-	}, CLOUD_PORT, fs)
 end
 
 -- 本地 API 是 App 在局域网里认设备的那一面：连得上就说明进程在服务，返回的 sn
@@ -47,7 +35,10 @@ local function api_probe()
 		sock:close()
 		return nil
 	end
-	sock:send("GET /router HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+	if not sock:sendall("GET /router HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n") then
+		sock:close()
+		return nil
+	end
 
 	local parts, total = {}, 0
 	while total < 8192 do
@@ -68,11 +59,16 @@ local function api_probe()
 	return body ~= "" and body or nil
 end
 
-local pids = {}
+local pids, running = {}, false
 for pid in (sys.exec("pidof uuplugin xuplugin-guardian 2>/dev/null") or ""):gmatch("%d+") do
-	pids[#pids + 1] = pid
+	local exe = fs.readlink("/proc/" .. pid .. "/exe")
+	if exe == BIN_DIR .. "/uuplugin" or exe == RUN_DIR .. "/uuplugin" then
+		running = true
+		pids[#pids + 1] = pid
+	elseif exe == BIN_DIR .. "/xuplugin-guardian" or exe == RUN_DIR .. "/xuplugin-guardian" then
+		pids[#pids + 1] = pid
+	end
 end
-local running = #pids > 0
 
 local sn_live, sn_saved = read_pair(".sn")
 local sn = sn_live ~= "" and sn_live or sn_saved
@@ -82,10 +78,8 @@ local version = readfile(BIN_DIR .. "/uu.conf"):match("version=([^\r\n%s]+)") or
 -- 进程没起来时这两项必然是否定的，就别去连本地端口（connect 要等 1 秒超时）、
 -- 也别去读两张 /proc/net/tcp*：页面打开的速度不该由「插件没开」决定。
 local api_body = running and api_probe() or nil
-local api_sn = api_body and api_body:match('"sn"%s*:%s*"([^"]*)"') or nil
-local api_model = api_body and api_body:match('"model"%s*:%s*"([^"]*)"') or nil
-
-local cloud = running and connected(pids) or false
+local api_sn, api_model = uu.api_fields(api_body)
+local cloud = running and uu.cloud_connected(pids, CLOUD_PORT, fs) or false
 
 local dashboard = Template("uuplugin/dashboard")
 dashboard.state = running and (cloud and "online" or "working") or "offline"
@@ -142,24 +136,16 @@ local settings = action_group("服务设置")
 local enabled = settings:option(Flag, "enabled", translate("启用插件"))
 enabled.default = "1"
 enabled.rmempty = false
-local write_enabled = enabled.write
-function enabled.write(self, section, value)
-	write_enabled(self, section, value)
-	sys.call("/etc/init.d/uuplugin " .. (value == "1" and "restart" or "stop"))
-end
 
 local level = settings:option(ListValue, "log_level", translate("日志级别"))
 level:value("info", "info")
 level:value("debug", "debug")
 level.default = "info"
-local write_level = level.write
-function level.write(self, section, value)
-	write_level(self, section, value)
-	sys.call("/etc/init.d/uuplugin restart")
-end
 
+-- procd reloads once on config.change, after "Save & Apply" has committed
+-- both options. Plain Save must not restart the running process.
 local logs = Template("uuplugin/logs")
-logs.lines = trim(sys.exec("logread -e uuplugin 2>/dev/null | tail -n 80"))
+logs.url = require("luci.dispatcher").build_url("admin", "services", "uuplugin", "logs")
 m:append(logs)
 
 return m

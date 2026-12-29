@@ -85,8 +85,8 @@ class InitScriptTests(unittest.TestCase):
             .replace('/etc/uu/id', str(self.id_dir)))
 
     def shell(self, body, **env):
-        # 桩件在 source 之后定义也没问题：脚本本身只定义函数，调用发生在后面。
-        prelude = '''. "%s"
+        prelude = '''extra_command() { :; }
+. "%s"
 uci() {
 	case "$*" in
 	*log_level*) echo "${LOG_LEVEL:-info}" ;;
@@ -94,7 +94,7 @@ uci() {
 	esac
 }
 logger() { case "$*" in *missing*) echo "LOG $*" >&2 ;; esac; }
-killall() { :; }
+kill() { echo "signal $*"; }
 pidof() { return 1; }
 nft() { :; }
 sleep() { :; }
@@ -109,14 +109,18 @@ procd_close_instance() { echo "CLOSE"; }
     def prepare(self, **env):
         return self.shell('\nprepare\necho "rc=$?"\n', **env)
 
-    def test_prepare_stages_the_binaries_into_tmp(self):
+    def test_prepare_links_the_binaries_into_tmp(self):
         result = self.prepare()
         self.assertIn('rc=0', result.stdout, result.stderr)
         for name in ('uuplugin', 'xuplugin-guardian', 'xtables-nft-multi'):
             staged = self.run_dir / name
+            self.assertTrue(staged.is_symlink(), name)
+            self.assertEqual(staged.resolve(), (self.bin / name).resolve())
             self.assertTrue(staged.is_file(), name)
             self.assertTrue(os.access(staged, os.X_OK), name)
+        self.assertFalse((self.run_dir / 'uu.conf').is_symlink())
         self.assertTrue((self.run_dir / 'uu.conf').is_file())
+        self.assertEqual(self.run_dir.stat().st_mode & 0o777, 0o700)
         self.assertEqual(self.id_dir.stat().st_mode & 0o777, 0o700)
 
     def test_prepare_backfills_a_saved_identity(self):
@@ -158,16 +162,14 @@ procd_close_instance() { echo "CLOSE"; }
         self.assertEqual((self.id_dir / '.sn').stat().st_mode & 0o777, 0o600)
 
     def test_stop_saves_the_identity_before_shutdown(self):
-        # sysupgrade 和 reboot 都走 stop_service，这是身份唯一的回写时机。
         self.run_dir.mkdir(parents=True)
         (self.run_dir / '.sn').write_text('REBOUND-SN\n')
         (self.run_dir / 'activate_status').write_text('1\n')
         for name in ('uuplugin', 'xuplugin-guardian', 'xtables-nft-multi'):
             (self.run_dir / name).write_text('binary\n')
-        self.shell('\nstop_service\n')
+        self.shell('\nservice_stopped\n')
         self.assertEqual((self.id_dir / '.sn').read_text(), 'REBOUND-SN\n')
-        # 运行目录是 tmpfs 里的三份二进制副本（约 6.5 MB 内存），服务停着的时候
-        # 没有理由继续占着。身份在上面已经写回 /etc/uu/id，删掉不会丢绑定。
+        # Only remove temporary state after the binding has been saved.
         self.assertFalse(self.run_dir.exists())
 
     def test_failed_identity_save_keeps_both_copies_for_retry(self):
@@ -176,16 +178,77 @@ procd_close_instance() { echo "CLOSE"; }
         (self.run_dir / '.sn').write_text('NEW-SN\n')
         (self.id_dir / '.sn').write_text('OLD-SN\n')
 
-        result = self.shell('\nmv() { return 1; }\nstop_service\n')
+        result = self.shell('\nmv() { return 1; }\nservice_stopped\n')
         self.assertEqual(result.returncode, 1)
         self.assertEqual((self.id_dir / '.sn').read_text(), 'OLD-SN\n')
         self.assertEqual(list(self.id_dir.iterdir()), [self.id_dir / '.sn'])
         self.assertIn('rc=0', self.prepare().stdout)
         self.assertEqual((self.run_dir / '.sn').read_text(), 'NEW-SN\n')
 
-        self.assertEqual(self.shell('\nstop_service\n').returncode, 0)
+        self.assertEqual(self.shell('\nservice_stopped\n').returncode, 0)
         self.assertEqual((self.id_dir / '.sn').read_text(), 'NEW-SN\n')
         self.assertFalse(self.run_dir.exists())
+
+    def test_unchanged_identity_does_not_get_rewritten(self):
+        self.assertIn('rc=0', self.prepare().stdout)
+        for folder in (self.run_dir, self.id_dir):
+            (folder / '.sn').write_text('same\n')
+        self.assertEqual(self.shell('mktemp() { return 1; }\nsave_id').returncode, 0)
+
+    def test_backup_hook_runs_before_the_file_list_and_skips_list_only(self):
+        self.run_dir.mkdir(parents=True)
+        (self.run_dir / '.sn').write_text('REBOUND-SN\n')
+        hook = (PKG / 'files/lib/upgrade/uuplugin.sh').read_text()
+        hook = hook.replace('/tmp/uu', str(self.run_dir)).replace('/etc/init.d/uuplugin save_id', 'save_id')
+        script = ('sysupgrade_init_conffiles=build_list\n' + hook +
+                  '\necho "$sysupgrade_init_conffiles"\nuuplugin_save_before_backup\n')
+        result = self.shell(script, CONF_BACKUP_LIST='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.id_dir.exists())
+        result = self.shell(script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('uuplugin_save_before_backup build_list', result.stdout)
+        self.assertEqual((self.id_dir / '.sn').read_text(), 'REBOUND-SN\n')
+        (self.run_dir / '.sn').write_text('next\n')
+        result = self.shell('mktemp() { return 1; }\n' + script)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.id_dir / '.sn').read_text(), 'REBOUND-SN\n')
+
+    def test_prepare_is_repeatable_and_requires_the_configuration(self):
+        self.assertIn('rc=0', self.prepare().stdout)
+        self.assertIn('rc=0', self.prepare().stdout)
+        (self.bin / 'uu.conf').unlink()
+        self.assertIn('rc=1', self.prepare().stdout)
+        self.assertIn('version=v14.14.4', (self.run_dir / 'uu.conf').read_text())
+
+    def test_stop_only_signals_verified_guardians_and_skips_the_init_shell(self):
+        result = self.shell("""
+pidof() {
+    case "$1" in
+        uuplugin) echo 42 ;;
+        xuplugin-guardian) echo '43 44 45' ;;
+    esac
+}
+readlink() {
+    case "$1" in
+        /proc/42/exe) echo /bin/busybox ;;
+        /proc/43/exe) echo "$BIN_DIR/xuplugin-guardian" ;;
+        /proc/44/exe) echo /unrelated/xuplugin-guardian ;;
+        /proc/45/exe) return 1 ;;
+    esac
+}
+service_stopped
+""")
+        self.assertEqual(result.returncode, 1)  # stubborn process is still present
+        self.assertEqual(result.stdout.splitlines(), ['signal -TERM 43', 'signal -KILL 43'])
+
+    def test_reload_is_registered_even_when_the_plugin_is_disabled(self):
+        result = self.shell("""
+procd_add_reload_trigger() { echo "track $*"; }
+start_service
+service_triggers
+""", ENABLED='0')
+        self.assertEqual(result.stdout.strip(), 'track uuplugin')
 
     def test_start_honours_the_enabled_flag(self):
         result = self.shell('\nstart_service\n', ENABLED='0')
@@ -231,68 +294,69 @@ class CloudChannelTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
 
-    def test_only_established_connections_to_the_control_port_count(self):
-        out = self.run_lua("""
-local function keys(set)
-	local out = {}
-	for k in pairs(set) do out[#out + 1] = k end
-	table.sort(out)
-	return table.concat(out, ",")
-end
-print("established=" .. keys(state.established_inodes([==[%s]==], 16000)))
-print("other_port=" .. keys(state.established_inodes([==[%s]==], 80)))
-""" % (self.TCP, self.TCP))
-        # LISTEN(0A)、TIME_WAIT(06) 与别的端口都不是「已连接」。
-        self.assertEqual(out['established'], '22222')
-        self.assertEqual(out['other_port'], '44444')
-
-    def test_the_hex_port_is_matched_case_insensitively(self):
-        out = self.run_lua("""
-local function keys(set)
-	local out = {}
-	for k in pairs(set) do out[#out + 1] = k end
-	table.sort(out)
-	return table.concat(out, ",")
-end
-print("tcp6=" .. keys(state.established_inodes([==[%s]==], 16000)))
-""" % self.TCP6)
-        # 内核写的是大写，但没理由依赖这一点。
-        self.assertEqual(out['tcp6'], '55555')
-
-    def test_a_connection_belongs_to_the_process_that_holds_it(self):
-        # 只看端口会把别人的连接算到插件头上，方向错在更危险的那一侧。
-        out = self.run_lua("""
-local fd = {
-	["/proc/900/fd/0"] = "/dev/null",
-	["/proc/900/fd/513"] = "socket:[22222]",
-	["/proc/900/fd/4"] = "socket:[99999]",
-	["/proc/900/fd/5"] = "pipe:[7]",
-}
-local reads = 0
-local function readlink(path)
-	reads = reads + 1
-	return fd[path]
-end
-local fs = {readlink = readlink}
+    def sample(self, inode, tcp=TCP, tcp6=TCP6, port=16000):
+        return self.run_lua(r"""
+local data = { ["/proc/net/tcp"] = [==[%s]==], ["/proc/net/tcp6"] = [==[%s]==] }
+local fs = {}
 function fs.dir(path)
-	if path == "/proc/902/fd/" then return nil end
-	local entries = {"0", "4", "513"}
-	local i = 0
-	return function()
-		i = i + 1
-		return entries[i]
-	end
+    if path == "/proc/900/fd/" then return ("0 4 513 600"):gmatch("%%d+") end
 end
-local tables = {[==[%s]==]}
-print("alive=" .. tostring(state.cloud_connected({"902", "900"}, tables, 16000, fs)))
-print("reads=" .. reads)
-print("stranger=" .. tostring(state.cloud_connected({"901"}, tables, 16000, fs)))
-print("dead=" .. tostring(state.cloud_connected({"902"}, tables, 16000, fs)))
-""" % self.TCP)
-        self.assertEqual(out['reads'], '3')
-        self.assertEqual(out['stranger'], 'false')
-        self.assertEqual(out['alive'], 'true')
-        self.assertEqual(out['dead'], 'false')
+function fs.readlink(path)
+    if path == "/proc/900/fd/513" then return "socket:[%s]" end
+    if path == "/proc/900/fd/4" then return "pipe:[1]" end
+end
+local opened, closed, rows = 0, 0, 0
+local function readproc(path)
+    opened = opened + 1
+    if data[path] == "missing" then return nil end
+    local iter = data[path]:gmatch("[^\n]+")
+    return {
+        lines = function()
+            return function()
+                local row = iter()
+                if row then rows = rows + 1 end
+                return row
+            end
+        end,
+        close = function() closed = closed + 1 end,
+    }
+end
+print("connected=" .. tostring(state.cloud_connected({"902", "900"}, %d, fs, readproc)))
+print("opened=" .. opened)
+print("closed=" .. closed)
+print("rows=" .. rows)
+""" % (tcp, tcp6, inode, port))
+
+    def test_only_established_owned_remote_sockets_count(self):
+        for inode in ('11111', '33333', '44444', '66666', '77777'):
+            with self.subTest(inode=inode):
+                out = self.sample(inode)
+                self.assertEqual(out['connected'], 'false')
+                self.assertEqual(out['closed'], '2')
+        self.assertEqual(self.sample('44444', port=80)['connected'], 'true')
+        self.assertEqual(self.sample('44444', port=0x9F65)['connected'], 'false')
+
+    def test_stream_stops_and_closes_at_the_first_match(self):
+        self.assertEqual(self.sample('22222'), dict(connected='true', opened='1', closed='1', rows='3'))
+        self.assertEqual(self.sample('55555', tcp='missing'), dict(
+            connected='true', opened='2', closed='1', rows='3'))
+
+    def test_unavailable_proc_tables_and_vanished_fds(self):
+        self.assertEqual(self.sample('0')['opened'], '0')
+        self.assertEqual(self.sample('22222', 'missing', 'missing')['connected'], 'false')
+        self.assertEqual(self.sample('22222', '0: a b:3E80 01 truncated', '')['connected'], 'false')
+
+    def test_router_api_handles_bundled_and_json_responses(self):
+        out = self.run_lua(r"""
+local sn, model = state.api_fields("type:openwrt\r\nsn:aa:bb.uuid\r\nmodel:OpenWrt\r\n")
+print("sn=" .. sn)
+print("model=" .. model)
+sn, model = state.api_fields('{"sn": "abcd", "model":"test"}')
+print("json=" .. sn .. "-" .. model)
+assert(state.api_fields(nil) == nil)
+assert(state.api_fields("bad_sn:123") == nil)
+""")
+        self.assertEqual(out, dict(sn='aa:bb.uuid', model='OpenWrt', json='abcd-test'))
 
 
 class PageWiringTests(unittest.TestCase):
@@ -327,6 +391,16 @@ class PageWiringTests(unittest.TestCase):
                 self.assertTrue(
                     (PKG / 'files/usr/lib/lua/luci/model/cbi' / (model + '.lua')).is_file())
         self.assertIn('"/etc/config/uuplugin"', controller)
+
+    def test_logs_are_loaded_only_when_requested(self):
+        self.assertNotIn('logread', self.model)
+        template = (PKG / 'files/usr/lib/lua/luci/view/uuplugin/logs.htm').read_text()
+        controller = (PKG / 'files/usr/lib/lua/luci/controller/uuplugin.lua').read_text()
+        self.assertIn("addEventListener('toggle'", template)
+        self.assertIn('textContent', template)
+        self.assertNotIn('innerHTML', template)
+        self.assertIn('call("action_logs")', controller)
+        self.assertIn('tail -c 16384', controller)
 
     def test_remote_wake_guide_is_distinct_from_plugin_health(self):
         template = (PKG / 'files/usr/lib/lua/luci/view/uuplugin/dashboard.htm').read_text()
@@ -426,6 +500,7 @@ class PackageRecipeTests(unittest.TestCase):
             'etc/init.d/uuplugin',
             'etc/config/uuplugin',
             'lib/upgrade/keep.d/uuplugin',
+            'lib/upgrade/uuplugin.sh',
             'usr/lib/lua/uuplugin/state.lua',
             'usr/lib/lua/luci/controller/uuplugin.lua',
             'usr/lib/lua/luci/model/cbi/uuplugin.lua',
