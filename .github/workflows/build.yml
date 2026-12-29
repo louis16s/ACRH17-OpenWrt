@@ -14,10 +14,11 @@ permissions:
 concurrency:
   # One matrix run owns both active distribution variants. A newer push replaces an older
   # matrix run instead of leaving one build per branch consuming a runner.
-  group: acrh17-matrix-${{ github.repository }}
+  group: acrh17-matrix-${{ github.repository }}-${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[fast-image]') && github.run_id || 'full' }}
   cancel-in-progress: true
 jobs:
   resolve:
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[fast-image]')
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.refs.outputs.matrix }}
@@ -56,6 +57,7 @@ jobs:
           print(json.dumps(matrix, indent=2))
           PYTHON
   routing:
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[fast-image]')
     uses: ./.github/workflows/integration.yml
   build:
     needs: [resolve, routing]
