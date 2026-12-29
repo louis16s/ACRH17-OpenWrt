@@ -103,13 +103,13 @@ MBIM 调制解调器应选择 LuCI 的 MBIM 协议并填写运营商提供的 AP
 
 快速包使用本次打包开始时的北京时间（格式 `YYYYMMDD-HHMM`），同一轮的两版共用时间戳。可在 LuCI「状态 → 概览」或 SSH 登录横幅查看，并与产物中的 `version.txt` 对照。提交号取自各分支本次打包的代码，内核版本和上游源码修订号沿用完整构建。
 
-在 Actions 打开 [Fast RT-ACRH17 image](https://github.com/louis16s/ACRH17-OpenWrt/actions/workflows/fast-image.yml)，选择 Run workflow。填写仍保留基线产物的成功完整构建 ID（运行链接末尾的数字），默认选项 `both` 并行打包两个分支，也可只选一个。完成后在该次运行的 Artifacts 下载对应的 `fast-firmware`。
+在 Actions 打开 [Fast RT-ACRH17 image](https://github.com/louis16s/ACRH17-OpenWrt/actions/workflows/fast-image.yml)，选择 Run workflow。填写仍保留基线产物的成功完整构建 ID（运行链接末尾的数字），默认选项 `both` 并行打包两个分支，也可只选一个。两个分支都成功并通过校验后，自动发布到 [GitHub Releases](https://github.com/louis16s/ACRH17-OpenWrt/releases)，只附带 OpenWrt 和 ImmortalWrt 各一个升级镜像及一份 `sha256sums`。单分支打包只生成 Actions 产物，任一分支失败时不发布。
 
 - LuCI 页面、主题模板和静态资源按路由器上的安装路径放在 `files/`，例如 `files/usr/share/ucode/luci/template/themes/footstrap/footer.ut`。
 - UU 插件可直接修改现有控制器、CBI 模型、两份页面模板和仪表盘 CSS。打包后逐个比对镜像内的界面文件。
 - 修改源码版本、编译配置、补丁、软件包依赖或后台程序，增删包内文件或删除旧覆盖文件，需要重新完整编译。快速打包仅生成 sysupgrade 镜像，不生成 RAM 启动镜像。
 
-将两个分支同步推送时，在 OpenWrt 分支最后一条提交信息中加入 `[fast-image]`，即可用最近成功的完整构建并行快速打包两个版本，跳过完整编译和 Release 发布。基线不兼容时需手动启动完整构建。普通代码推送仍触发完整编译。
+将两个分支同步推送时，在 OpenWrt 分支最后一条提交信息中加入 `[fast-image]`，即可用最近成功的完整构建并行快速打包两个版本，跳过完整编译。基线不兼容时需手动启动完整构建。普通代码推送仍触发完整编译。
 
 ## 刷机后检查
 

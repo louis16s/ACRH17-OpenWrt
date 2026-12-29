@@ -250,74 +250,8 @@ jobs:
     if: needs.build.result == 'success'
     permissions:
       contents: write
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Download matrix firmware artifacts
-        uses: actions/download-artifact@v8
-        with:
-          pattern: RT-ACRH17-*-${{ github.run_id }}
-          path: release-input
-          merge-multiple: false
-
-      - name: Publish sysupgrade binaries
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUILD_MATRIX: ${{ needs.resolve.outputs.matrix }}
-          VERSION_STAMP: ${{ needs.resolve.outputs.version }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p release-assets
-          shopt -s nullglob
-          variants="$(jq -er '.include[] | [.id, .sha] | @tsv' <<< "$BUILD_MATRIX")"
-          assets=()
-          while IFS=$'\t' read -r variant sha; do
-            artifact="release-input/RT-ACRH17-${variant}-${GITHUB_RUN_ID}"
-            images=("$artifact"/*-asus_rt-ac42u-squashfs-sysupgrade.bin)
-            if [ "${#images[@]}" -ne 1 ]; then
-              echo "Expected one RT-ACRH17 sysupgrade image for $variant" >&2
-              exit 1
-            fi
-            if [ "$(cat "$artifact/project-commit.txt")" != "$sha" ]; then
-              echo "Firmware source commit mismatch for $variant" >&2
-              exit 1
-            fi
-            filename="$(basename "${images[0]}")"
-            expected="$(awk -v name="$filename" '$2 == name || $2 == "*" name { print $1 }' "$artifact/sha256sums")"
-            actual="$(sha256sum -- "${images[0]}")"
-            if [ "$expected" != "${actual%% *}" ]; then
-              echo "Firmware checksum mismatch for $variant" >&2
-              exit 1
-            fi
-            destination="release-assets/${variant}-${filename}"
-            cp "${images[0]}" "$destination"
-            assets+=("$destination")
-          done <<< "$variants"
-          (cd release-assets && sha256sum -- *.bin > sha256sums)
-          assets+=(release-assets/sha256sums)
-          tag="build-${GITHUB_RUN_ID}"
-          title="RT-ACRH17 firmware build ${GITHUB_RUN_ID}"
-          cat > release-notes.md <<EOF
-          Automated OpenWrt 24.10 / ImmortalWrt 24.10 RT-ACRH17 matrix build.
-
-          Build timestamp (UTC+8): ${VERSION_STAMP}
-
-          Only sysupgrade .bin images are attached; use the matching initramfs artifact for first RAM-boot testing when supported by the installed OpBoot version. No ART, EEPROM, Factory, calibration, or bootloader data is included or modified.
-          EOF
-          # Resume a partial draft without deleting the release or its tag.
-          if draft="$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"; then
-            if [ "$draft" = false ]; then
-              echo "Release $tag is already published"
-              exit 0
-            fi
-            [ "$draft" = true ]
-          else
-            gh release create "$tag" \
-              --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
-              --title "$title" \
-              --notes-file release-notes.md \
-              --draft
-          fi
-          gh release upload "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
-          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
+      actions: read
+    uses: ./.github/workflows/release.yml
+    with:
+      matrix: ${{ needs.resolve.outputs.matrix }}
+      prefix: RT-ACRH17

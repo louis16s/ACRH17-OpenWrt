@@ -33,8 +33,12 @@ class DefaultsTests(unittest.TestCase):
         self.assertEqual(build.count("('openwrt-campus',"), 1)
         self.assertEqual(build.count("('immortalwrt-campus',"), 1)
         self.assertNotIn('singlewan', build + fast)
-        self.assertIn('BUILD_MATRIX: ${{ needs.resolve.outputs.matrix }}', build)
-        self.assertIn('Expected one RT-ACRH17 sysupgrade image for $variant', build)
+        release = (ROOT / '.github/workflows/release.yml').read_text()
+        for workflow in (build, fast):
+            self.assertIn('uses: ./.github/workflows/release.yml', workflow)
+            self.assertIn('matrix: ${{ needs.resolve.outputs.matrix }}', workflow)
+        self.assertIn("needs.image.result == 'success' && (github.event_name == 'push' || inputs.variant == 'both')", fast)
+        self.assertIn('Expected one RT-ACRH17 sysupgrade image for $variant', release)
         defaults = (ROOT / 'files/etc/uci-defaults/90-acrh17').read_text()
         self.assertIn('for service in watchcat ddns mwan3; do', defaults)
 
