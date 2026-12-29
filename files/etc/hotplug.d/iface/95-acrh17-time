@@ -1,0 +1,10 @@
+#!/bin/sh
+# If ntpd started before DHCP, retry once with a usable WAN instead of
+# waiting for the next poll. Never launch a second clock daemon.
+(
+	[ "$ACTION" = ifup ] && [ "$INTERFACE" = wan ] || exit 0
+	[ ! -e /var/run/acrh17-time-ready ] || exit 0
+	/etc/init.d/sysntpd enabled && /etc/init.d/sysntpd running || exit 0
+	mkdir /var/run/acrh17-time-retry 2>/dev/null || exit 0
+	/etc/init.d/sysntpd restart || rmdir /var/run/acrh17-time-retry
+)

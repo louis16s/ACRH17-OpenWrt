@@ -149,6 +149,7 @@ uci -q commit ua3f
 for radio in $(uci show wireless 2>/dev/null | sed -n "s/^wireless\.\([^.=]*\)=wifi-device$/\1/p"); do
 	uci -q set wireless."$radio".country="$(uci -q get acrh17.settings.wifi_country || echo AU)"
 	uci -q set wireless."$radio".disabled='0'
+	uci -q set wireless."$radio".channel='auto'
 	case "$(uci -q get wireless."$radio".band)" in
 		2g) uci -q set wireless."$radio".htmode='HT20' ;;
 		5g) uci -q set wireless."$radio".htmode='VHT80' ;;

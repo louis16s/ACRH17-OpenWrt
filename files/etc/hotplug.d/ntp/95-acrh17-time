@@ -1,0 +1,5 @@
+#!/bin/sh
+# BusyBox reports a step or a new stratum after selecting a time source.
+case "$ACTION" in
+	step|stratum) touch /var/run/acrh17-time-ready ;;
+esac
