@@ -1,5 +1,6 @@
 """Check the files that actually made it into a full or fast sysupgrade image."""
 import argparse
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import shutil
 import subprocess
@@ -7,6 +8,31 @@ import tarfile
 import tempfile
 
 from fast_version import FILES
+
+
+def verify_build_time(root, expected, os_release):
+    value = expected.get('source_date_epoch', '')
+    if not value.isdecimal() or not 0 < int(value) <= 0xffffffff:
+        raise SystemExit('Missing or invalid source_date_epoch in version.txt')
+    epoch = int(value)
+    local = datetime.fromtimestamp(epoch, timezone(timedelta(hours=8)))
+    if not expected['version'].endswith(f'-{local:%Y%m%d-%H%M}'):
+        raise SystemExit('Firmware version timestamp disagrees with source_date_epoch')
+    if f'OPENWRT_BUILD_DATE="{epoch}"' not in os_release.splitlines():
+        raise SystemExit(f'Expected OPENWRT_BUILD_DATE={epoch} in usr/lib/os-release')
+    created = int(subprocess.check_output(['unsquashfs', '-mkfs-time', str(root)]))
+    if created != epoch:
+        raise SystemExit(f'SquashFS creation time {created} differs from build time {epoch}')
+
+    # On devices without an RTC, sysfixtime uses file mtimes under /etc.
+    with tempfile.TemporaryDirectory() as tmp:
+        dest = Path(tmp) / 'root'
+        subprocess.run(['unsquashfs', '-processors', '1', '-no-progress', '-no-xattrs',
+                        '-d', dest, root, 'etc/openwrt_release'], check=True, stdout=subprocess.DEVNULL)
+        mtime = int((dest / 'etc/openwrt_release').stat().st_mtime)
+    if mtime != epoch:
+        raise SystemExit(f'etc/openwrt_release mtime {mtime} differs from build time {epoch}')
+    print(f'Verified firmware build time {local.isoformat()} ({epoch})')
 
 
 def verify(root, overlay, full_version):
@@ -19,6 +45,7 @@ def verify(root, overlay, full_version):
         if (f"DISTRIB_RELEASE='{expected['version']}'" not in release or
                 read('etc/openwrt_version').decode().strip() != expected['revision']):
             raise SystemExit('Packaged firmware does not match version.txt')
+        verify_build_time(root, expected, read('usr/lib/os-release').decode())
     else:
         # A missing version override must not silently inherit the base IPK.
         for name in FILES:
