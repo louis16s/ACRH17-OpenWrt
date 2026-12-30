@@ -1,6 +1,7 @@
 from pathlib import Path
 import hashlib
 import io
+import os
 import subprocess
 import shutil
 import tarfile
@@ -67,6 +68,8 @@ class ArtifactTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which('mksquashfs') and shutil.which('unsquashfs'),
                      'squashfs-tools required for image content checks')
 class PackagedFilesTests(unittest.TestCase):
+    EPOCH = 1798561085  # 2026-12-30 00:18:05 UTC+8
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -74,12 +77,13 @@ class PackagedFilesTests(unittest.TestCase):
         self.uu = self.root / 'package/uuplugin/files'
         self.overlay = self.root / 'files'
         self.version = self.root / 'version.txt'
-        self.version.write_text('version=24.10-SNAPSHOT-20261230-0018\nrevision=123abcd\n')
+        self.version.write_text('version=24.10-SNAPSHOT-20261230-0018\nrevision=123abcd\n'
+                                f'source_date_epoch={self.EPOCH}\n')
         files = {
             'etc/openwrt_release': "DISTRIB_RELEASE='24.10-SNAPSHOT-20261230-0018'\n",
             'etc/openwrt_version': '123abcd\n',
             'etc/banner': 'test banner',
-            'usr/lib/os-release': 'test version',
+            'usr/lib/os-release': f'OPENWRT_BUILD_DATE="{self.EPOCH}"\n',
             'etc/uci-defaults/90-acrh17': 'test defaults',
             'lib/upgrade/uuplugin.sh': 'test hook',
         }
@@ -87,9 +91,15 @@ class PackagedFilesTests(unittest.TestCase):
             for base in (self.root / 'tree', self.uu if name.startswith('lib/') else self.overlay):
                 (base / name).parent.mkdir(parents=True, exist_ok=True)
                 (base / name).write_text(data)
+        self.pack()
+
+    def pack(self, created=EPOCH, mtime=EPOCH):
+        os.utime(self.root / 'tree/etc/openwrt_release', (mtime, mtime))
         rootfs = self.root / 'squashfs'
         subprocess.run(['mksquashfs', self.root / 'tree', rootfs, '-noappend',
-                        '-processors', '1', '-no-progress'], check=True, capture_output=True)
+                        '-processors', '1', '-no-progress', '-mkfs-time', str(created)],
+                       env={k: v for k, v in os.environ.items() if k != 'SOURCE_DATE_EPOCH'},
+                       check=True, capture_output=True)
         image = self.root / 'test-asus_rt-ac42u-squashfs-sysupgrade.bin'
         with tarfile.open(image, 'w') as archive:
             archive.add(rootfs, arcname='sysupgrade-asus_rt-ac42u/root')
@@ -108,6 +118,24 @@ class PackagedFilesTests(unittest.TestCase):
         self.assertIn('Packaged file mismatch: lib/upgrade/uuplugin.sh', self.verify(*args).stderr)
         self.version.write_text('version=old\nrevision=123abcd\n')
         self.assertIn('does not match version.txt', self.verify(*args).stderr)
+
+    def test_full_build_rejects_missing_or_inconsistent_epoch(self):
+        metadata = self.version.read_text()
+        for value, message in [('', 'invalid source_date_epoch'), ('bad', 'invalid source_date_epoch'),
+                               (str(self.EPOCH - 60), 'version timestamp disagrees')]:
+            with self.subTest(value=value):
+                self.version.write_text(metadata.replace(str(self.EPOCH), value))
+                self.assertIn(message, self.verify('--full-version', 'version.txt').stderr)
+
+    def test_full_build_rejects_stale_times_even_if_version_matches(self):
+        args = ('--full-version', 'version.txt')
+        self.pack(created=1786491911)
+        self.assertIn('SquashFS creation time', self.verify(*args).stderr)
+        self.pack(mtime=1786491911)
+        self.assertIn('etc/openwrt_release mtime', self.verify(*args).stderr)
+        (self.root / 'tree/usr/lib/os-release').write_text('OPENWRT_BUILD_DATE="1786491911"\n')
+        self.pack()
+        self.assertIn('Expected OPENWRT_BUILD_DATE', self.verify(*args).stderr)
 
     def test_fast_build_detects_stale_defaults_and_missing_version(self):
         result = self.verify()

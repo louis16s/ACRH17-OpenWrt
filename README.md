@@ -97,7 +97,9 @@ UU 直接运行固件内的程序，`/tmp/uu` 只存放链接和运行数据，�
 
 向 `codex/openwrt-24.10` 推送固件或构建改动会启动完整矩阵构建。也可在 Actions 页面手动运行 `RT-ACRH17 Firmware Matrix`。完整编译和快速打包都会验证镜像结构、包清单与版本信息，并从镜像中逐文件核对首次启动脚本、UU 插件和 LuCI 界面。
 
-成功的矩阵构建会发布两个 `sysupgrade.bin` 和 `sha256sums`。initramfs、构建配置、manifest、源码锁定信息和完整日志保存在同一次运行的 Actions artifacts 中。构建启动时固定两个变体的提交，固件版本号包含本次构建时间戳。
+完整编译启动时会锁定两个分支的提交。两版固件共用本次 GitHub Actions 运行的开始时间，版本号按北京时间显示为 `YYYYMMDD-HHMM`。发布前会解包核对 `OPENWRT_BUILD_DATE`、SquashFS 创建时间和 `/etc/openwrt_release` 的文件时间，三者都须与 `version.txt` 中的 `source_date_epoch` 一致。无硬件时钟的路由器可在首次启动时用这个时间作为起点，联网后仍由 NTP 校准。
+
+成功的矩阵构建会发布两个 `sysupgrade.bin` 和 `sha256sums`。initramfs、构建配置、manifest、源码锁定信息和完整日志保存在同一次运行的 Actions artifacts 中。
 
 可用仓库脚本一次性下载并校验指定运行的两个升级镜像。将运行编号替换为 Actions 页面 URL 中的数字：
 
